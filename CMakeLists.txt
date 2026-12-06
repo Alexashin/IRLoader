@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(IRLoader VERSION 1.0.0 LANGUAGES C CXX)
+project(IRLoader VERSION 2.0.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -25,13 +25,15 @@ if(NOT EXISTS "${IRLOADER_JUCE_DIR}/CMakeLists.txt")
 endif()
 add_subdirectory("${IRLOADER_JUCE_DIR}" juce EXCLUDE_FROM_ALL)
 
-# Коды плагина совпадают со сборкой из Projucer (Manu/Mhnk), чтобы старые сессии DAW находили плагин.
+# Версия 2 это отдельный плагин: другие имя, имя файла и код плагина (Mhn2), поэтому DAW показывает его
+# рядом со старым (Manu/Mhnk, "IRLoader") и не подменяет его. Старые сессии остаются на старом плагине;
+# состояние и пресеты старого формата новая версия читает (миграция), если загрузить их вручную.
 juce_add_plugin(IRLoader
     COMPANY_NAME            "studio600"
     PLUGIN_MANUFACTURER_CODE Manu
-    PLUGIN_CODE             Mhnk
-    PLUGIN_NAME             "IRLoader"
-    PRODUCT_NAME            "GuitarImpulseLoader"
+    PLUGIN_CODE             Mhn2
+    PLUGIN_NAME             "IRLoader 2"
+    PRODUCT_NAME            "GuitarImpulseLoader 2"
     FORMATS                 VST3 Standalone
     IS_SYNTH                FALSE
     NEEDS_MIDI_INPUT        FALSE
@@ -52,8 +54,6 @@ target_compile_definitions(IRLoader PUBLIC
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0
     JUCE_VST3_CAN_REPLACE_VST2=0
-    # Идентификатор старых сборок Projucer с JUCE_VST3_CAN_REPLACE_VST2=1.
-    [[JUCE_VST3_COMPATIBLE_CLASSES=VST3Interface::vst2PluginId(JucePlugin_VSTUniqueID,JucePlugin_Name)]]
     JUCE_DISPLAY_SPLASH_SCREEN=0
     JUCE_STRICT_REFCOUNTEDPOINTER=1)
 

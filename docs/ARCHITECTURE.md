@@ -9,7 +9,7 @@ Host/DAW ──► GuitarImpulseLoaderAudioProcessor ──► PluginEditor
                 │  4 × SlotEngine                     ├ 4 × SlotComponent
                 │  paths (узел состояния, пути IR)    └ MissingFilesWindow (владелец: редактор)
 ```
-Сборка: CMake (`juce_add_plugin`, VST3 + Standalone), коды плагина `Manu`/`Mhnk`, компания studio600. Тесты: цель `IRLoaderTests`, компилирует исходники плагина напрямую.
+Сборка: CMake (`juce_add_plugin`, VST3 + Standalone), версия 2.0.0, плагин «IRLoader 2», коды `Manu`/`Mhn2` (отдельный плагин рядом со старым `Manu`/`Mhnk`), компания studio600. Тесты: цель `IRLoaderTests`, компилирует исходники плагина напрямую.
 
 ## Процессор (`PluginProcessor.*`)
 - **Параметры (APVTS, ParameterID версии 1):** на слот `slotN_bypass`, `slotN_volume` (дБ, −24..+12), `slotN_phase`, `slotN_lowcut` (20..1000 Гц), `slotN_highcut` (1..20 кГц), `slotN_delay` (0..5 мс); общие `gain` (дБ, по умолчанию −13), `autoPhase`, `autoPhasePositive`. Видны хосту, автоматизируются.

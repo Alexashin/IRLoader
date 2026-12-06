@@ -5,7 +5,7 @@
 
 Порядок (всё на Windows-хосте, REAPER запускается в сессии пользователя через `wingui start`):
 1. `python3 tools/daw/make_wavs.py build/daw` создаёт `ir.wav` (стерео 48 кГц, разные каналы, отрицательный пик справа) и `input.wav` (шум, 3 с).
-2. Скопировать `build\Release\...\GuitarImpulseLoader.vst3` в `%LOCALAPPDATA%\Programs\Common\VST3` (REAPER сканирует эту папку).
+2. Скопировать `build\Release\...\GuitarImpulseLoader 2.vst3` в `%LOCALAPPDATA%\Programs\Common\VST3` (REAPER сканирует эту папку).
 3. `tools/daw/setup.lua` запускается как `reaper.exe -nosplash -new setup.lua`: создаёт проект с треком, входом и плагином, по файлу `save.flag` сохраняет `session.rpp`.
 4. Блок состояния с загруженным IR выдаёт `IRLoaderStateDump` (цель в `tests/CMakeLists.txt`): `IRLoaderStateDump <папка IR> <ir.wav> state.bin`. Его подставляют в base64-блок `<VST ...>` файла `.rpp`: заменяется ValueTree-блоб после `IRLoaderState`, длины в заголовке (смещения 48 и 60) увеличиваются на разницу размеров.
 5. В `.rpp` обязательно `SAMPLERATE 48000 1 0` (второе поле: использовать частоту проекта). Иначе REAPER работает на частоте устройства (44,1 кГц) и ресемплирует сигнал.

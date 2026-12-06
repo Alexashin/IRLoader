@@ -1,9 +1,10 @@
 juce_add_console_app(IRLoaderTests PRODUCT_NAME "IRLoaderTests")
 
 # Тесты компилируют исходники плагина напрямую (общая библиотека плагина не отдаёт пути модулей JUCE).
-target_sources(IRLoaderTests PRIVATE Main.cpp ProcessorTests.cpp ${IRLOADER_SOURCES})
+target_sources(IRLoaderTests PRIVATE Main.cpp ProcessorTests.cpp ParityTests.cpp ${IRLOADER_SOURCES})
 target_include_directories(IRLoaderTests PRIVATE ${CMAKE_SOURCE_DIR}/Source)
 target_compile_definitions(IRLoaderTests PRIVATE
+    IRLOADER_REF_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data/ref"
     JUCE_UNIT_TESTS=1
     JUCE_USE_CURL=0
     JUCE_WEB_BROWSER=0

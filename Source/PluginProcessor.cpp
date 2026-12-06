@@ -544,7 +544,8 @@ GuitarImpulseLoaderAudioProcessor::readImpulse(const juce::File& file)
     for (int i = 0; i < juce::jmin(count, 512); ++i)
         if (std::abs(samples[i]) > std::abs(peak))
             peak = samples[i];
-    impulse.positive = peak >= 0.0f;
+    // The legacy Auto Phase classifier treats a silent left channel as non-positive.
+    impulse.positive = peak > 0.0f;
     return impulse;
 }
 

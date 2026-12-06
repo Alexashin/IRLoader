@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<Preset version="1" gain="0.5623413324356079" autoPhaseEnabled="0" autoPhasePositive="1">
+  <Slot0 filePath="ref-ir/dirac.wav" bypassed="0" volume="0.2511886358261108"
+         phaseInverted="0" lowCutFreq="1000.0" highCutFreq="7600.0" delayTime="0.0007300000288523734"/>
+  <Slot1 filePath="ref-ir/decay.wav" bypassed="0" volume="0.4466835856437683"
+         phaseInverted="1" lowCutFreq="120.0" highCutFreq="4500.0" delayTime="0.004650000017136335"/>
+  <Slot2 filePath="ref-ir/negative.wav" bypassed="1" volume="1.0" phaseInverted="0"
+         lowCutFreq="20.0" highCutFreq="20000.0" delayTime="0.0"/>
+  <Slot3 filePath="ref-ir/stereo.wav" bypassed="0" volume="0.6309573650360107"
+         phaseInverted="0" lowCutFreq="530.0" highCutFreq="1000.0" delayTime="0.002749999985098839"/>
+</Preset>

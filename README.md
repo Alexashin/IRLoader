@@ -23,9 +23,10 @@ Source/
   SlotParams.h                 данные слота
   components/                  SlotComponent, MainControlsComponent,
                                MissingFilesWindow, CustomLookAndFeel, ...
-graphify-out/                  граф кода (GRAPH_REPORT.md, graph.html)
 docs/ARCHITECTURE.md           устройство подробнее
-CLAUDE.md                      контекст для работы с ИИ-ассистентом
+docs/INSTRUCTION.md            инструкция пользователя
+docs/CHANGELOG.md              что изменилось, простыми словами
+docs/CODE_REVIEW.md            технический разбор находок
 ```
 
 ## Сборка

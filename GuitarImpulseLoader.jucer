@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<JUCERPROJECT id="MHNkPg" name="IRLoader" projectType="audioplug" useAppConfig="0"
+              addUsingNamespaceToJuceHeader="0" jucerFormatVersion="1" displaySplashScreen="1"
+              pluginFormats="buildStandalone,buildVST3" companyName="studio600"
+              companyCopyright="studio600" defines="JUCE_DISPLAY_SPLASH_SCREEN=0">
+  <MAINGROUP id="SDTIB9" name="IRLoader">
+    <GROUP id="{A55B1418-8602-FF1C-43E6-D3976B3DF6DB}" name="Source">
+      <GROUP id="{73FA720D-30A7-8481-F793-BF1C4FD4A3DD}" name="components">
+        <FILE id="cd6D49" name="CustomLookAndFeel.cpp" compile="1" resource="0"
+              file="Source/components/CustomLookAndFeel.cpp"/>
+        <FILE id="zqxffL" name="CustomLookAndFeel.h" compile="0" resource="0"
+              file="Source/components/CustomLookAndFeel.h"/>
+        <FILE id="Jvme2t" name="LayoutConstants.h" compile="0" resource="0"
+              file="Source/components/LayoutConstants.h"/>
+        <FILE id="puamxJ" name="MainControlsComponent.cpp" compile="1" resource="0"
+              file="Source/components/MainControlsComponent.cpp"/>
+        <FILE id="KK719B" name="MainControlsComponent.h" compile="0" resource="0"
+              file="Source/components/MainControlsComponent.h"/>
+        <FILE id="H9aR4Z" name="SlotComponent.cpp" compile="1" resource="0"
+              file="Source/components/SlotComponent.cpp"/>
+        <FILE id="b6L3cR" name="SlotComponent.h" compile="0" resource="0" file="Source/components/SlotComponent.h"/>
+        <FILE id="XTLqak" name="MissingFilesWindow.cpp" compile="1" resource="0"
+              file="Source/components/MissingFilesWindow.cpp"/>
+        <FILE id="B4OGd8" name="MissingFilesWindow.h" compile="0" resource="0"
+              file="Source/components/MissingFilesWindow.h"/>
+        <FILE id="ic0N5s" name="Icons.h" compile="0" resource="0" file="Source/components/Icons.h"/>
+      </GROUP>
+      <FILE id="AA1111" name="SlotParams.h" compile="0" resource="0" file="Source/SlotParams.h"/>
+      <FILE id="MUr62k" name="PluginProcessor.cpp" compile="1" resource="0"
+            file="Source/PluginProcessor.cpp"/>
+      <FILE id="FkxhgA" name="PluginProcessor.h" compile="0" resource="0"
+            file="Source/PluginProcessor.h"/>
+      <FILE id="DG15ho" name="PluginEditor.cpp" compile="1" resource="0"
+            file="Source/PluginEditor.cpp"/>
+      <FILE id="sZFRMf" name="PluginEditor.h" compile="0" resource="0" file="Source/PluginEditor.h"/>
+    </GROUP>
+  </MAINGROUP>
+  <MODULES>
+    <MODULE id="juce_audio_basics" showAllCode="1" useLocalCopy="0" useGlobalPath="1"/>
+    <MODULE id="juce_audio_devices" showAllCode="1" useLocalCopy="0" useGlobalPath="1"/>
+    <MODULE id="juce_audio_formats" showAllCode="1" useLocalCopy="0" useGlobalPath="1"/>
+    <MODULE id="juce_audio_plugin_client" showAllCode="1" useLocalCopy="0"
+            useGlobalPath="1"/>
+    <MODULE id="juce_audio_processors" showAllCode="1" useLocalCopy="0" useGlobalPath="1"/>
+    <MODULE id="juce_audio_processors_headless" showAllCode="1" useLocalCopy="0"
+            useGlobalPath="1"/>
+    <MODULE id="juce_audio_utils" showAllCode="1" useLocalCopy="0" useGlobalPath="1"/>
+    <MODULE id="juce_core" showAllCode="1" useLocalCopy="0" useGlobalPath="1"/>
+    <MODULE id="juce_data_structures" showAllCode="1" useLocalCopy="0" useGlobalPath="1"/>
+    <MODULE id="juce_dsp" showAllCode="1" useLocalCopy="0" useGlobalPath="1"/>
+    <MODULE id="juce_events" showAllCode="1" useLocalCopy="0" useGlobalPath="1"/>
+    <MODULE id="juce_graphics" showAllCode="1" useLocalCopy="0" useGlobalPath="1"/>
+    <MODULE id="juce_gui_basics" showAllCode="1" useLocalCopy="0" useGlobalPath="1"/>
+    <MODULE id="juce_gui_extra" showAllCode="1" useLocalCopy="0" useGlobalPath="1"/>
+  </MODULES>
+  <JUCEOPTIONS JUCE_STRICT_REFCOUNTEDPOINTER="1" JUCE_VST3_CAN_REPLACE_VST2="0"/>
+  <EXPORTFORMATS>
+    <VS2022 targetFolder="Builds/VisualStudio2022">
+      <CONFIGURATIONS>
+        <CONFIGURATION isDebug="1" name="Debug" targetName="GuitarImpulseLoader" useRuntimeLibDLL="0"/>
+        <CONFIGURATION isDebug="0" name="Release" targetName="GuitarImpulseLoader" useRuntimeLibDLL="0"/>
+      </CONFIGURATIONS>
+      <MODULEPATHS>
+        <MODULEPATH id="juce_audio_basics" path="/home/max/JUCE/modules"/>
+        <MODULEPATH id="juce_audio_devices" path="/home/max/JUCE/modules"/>
+        <MODULEPATH id="juce_audio_formats" path="/home/max/JUCE/modules"/>
+        <MODULEPATH id="juce_audio_plugin_client" path="/home/max/JUCE/modules"/>
+        <MODULEPATH id="juce_audio_processors" path="/home/max/JUCE/modules"/>
+        <MODULEPATH id="juce_audio_utils" path="/home/max/JUCE/modules"/>
+        <MODULEPATH id="juce_core" path="/home/max/JUCE/modules"/>
+        <MODULEPATH id="juce_data_structures" path="/home/max/JUCE/modules"/>
+        <MODULEPATH id="juce_dsp" path="/home/max/JUCE/modules"/>
+        <MODULEPATH id="juce_events" path="/home/max/JUCE/modules"/>
+        <MODULEPATH id="juce_graphics" path="/home/max/JUCE/modules"/>
+        <MODULEPATH id="juce_gui_basics" path="/home/max/JUCE/modules"/>
+        <MODULEPATH id="juce_gui_extra" path="/home/max/JUCE/modules"/>
+        <MODULEPATH id="juce_audio_processors_headless" path="C:/JUCE/modules"/>
+      </MODULEPATHS>
+    </VS2022>
+  </EXPORTFORMATS>
+</JUCERPROJECT>

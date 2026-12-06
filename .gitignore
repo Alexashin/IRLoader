@@ -1,0 +1,5 @@
+build/
+build-*/
+*.log
+graphify-out/cache/
+.vs/

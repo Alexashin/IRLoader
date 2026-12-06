@@ -39,6 +39,15 @@ float filterFrequency(float hz, double rate)
 
 using ArrayCoefficients = juce::dsp::IIR::ArrayCoefficients<float>;
 
+// Запись коэффициентов на месте, без временных объектов и аллокаций (безопасно для аудиопотока).
+template <typename FilterType>
+void setCoefficientsInPlace(FilterType& filter, const std::array<float, 6>& values)
+{
+    auto* raw = filter.state->getRawCoefficients();
+    for (size_t i = 0; i < 5; ++i)
+        raw[i] = values[i < 3 ? i : i + 1] / values[3];
+}
+
 // ValueTree's decoder trusts child counts and variant lengths. Bound the binary
 // structure before passing host-provided data to it. This schema uses scalar variants.
 bool readSize(juce::MemoryInputStream& input, int& size)
@@ -206,59 +215,24 @@ GuitarImpulseLoaderAudioProcessor::GuitarImpulseLoaderAudioProcessor()
 
 GuitarImpulseLoaderAudioProcessor::~GuitarImpulseLoaderAudioProcessor() = default;
 
-GuitarImpulseLoaderAudioProcessor::SlotEngine::~SlotEngine()
-{
-    delete pending.load();
-    reclaim();
-}
+GuitarImpulseLoaderAudioProcessor::SlotEngine::~SlotEngine() = default;
 
-void GuitarImpulseLoaderAudioProcessor::SlotEngine::reclaim()
-{
-    auto* request = retired.exchange(nullptr);
-    while (request != nullptr)
-    {
-        auto* next = request->next;
-        delete request;
-        request = next;
-    }
-}
-
+// Вызывается только из control-потока (под controlLock). Convolution::loadImpulseResponse
+// потокобезопасна: движок подменяется на аудиопотоке без аллокаций.
 void GuitarImpulseLoaderAudioProcessor::SlotEngine::publish(const Impulse& impulse)
 {
-    reclaim();
-    auto request = std::make_unique<LoadRequest>();
-    request->impulse = impulse;
-    delete pending.exchange(request.release());
-}
-
-void GuitarImpulseLoaderAudioProcessor::SlotEngine::consume()
-{
-    // One control producer (serialised by controlLock) and one DSP consumer.
-    // Reclaim consumed requests on the control side, even when several loads coalesce.
-    if (pending.load(std::memory_order_relaxed) == nullptr)
-        return;
-
-    if (auto* request = pending.exchange(nullptr))
+    const bool loaded = impulse.samples.getNumSamples() > 0;
+    if (loaded)
     {
-        const bool loaded = request->impulse.samples.getNumSamples() > 0;
-        if (loaded)
-        {
-            positive = request->impulse.positive;
-            convolution.loadImpulseResponse(std::move(request->impulse.samples), request->impulse.sampleRate,
-                                            juce::dsp::Convolution::Stereo::yes,
-                                            juce::dsp::Convolution::Trim::no,
-                                            juce::dsp::Convolution::Normalise::no);
-        }
-        else
-        {
-            wasActive = false;
-        }
-        hasIR.store(loaded, std::memory_order_relaxed);
-
-        request->next = retired.load(std::memory_order_relaxed);
-        while (!retired.compare_exchange_weak(request->next, request,
-                                              std::memory_order_release, std::memory_order_relaxed)) {}
+        positive.store(impulse.positive, std::memory_order_relaxed);
+        juce::AudioBuffer<float> copy;
+        copy.makeCopyOf(impulse.samples);
+        convolution.loadImpulseResponse(std::move(copy), impulse.sampleRate,
+                                        juce::dsp::Convolution::Stereo::yes,
+                                        juce::dsp::Convolution::Trim::no,
+                                        juce::dsp::Convolution::Normalise::no);
     }
+    hasIR.store(loaded, std::memory_order_release);
 }
 
 void GuitarImpulseLoaderAudioProcessor::SlotEngine::reset()
@@ -289,7 +263,6 @@ void GuitarImpulseLoaderAudioProcessor::prepareToPlay(double sampleRate, int sam
     constexpr std::array<float, 6> identity { 1, 0, 0, 1, 0, 0 };
     for (auto& engine : slotEngines)
     {
-        engine.consume();
         engine.convolution.prepare(spec);
         *engine.lowCutFilter.state = identity;
         *engine.highCutFilter.state = identity;
@@ -302,6 +275,7 @@ void GuitarImpulseLoaderAudioProcessor::prepareToPlay(double sampleRate, int sam
         engine.gain.reset(sampleRate, 0.01);
         engine.lowCut.reset(sampleRate, 0.02);
         engine.highCut.reset(sampleRate, 0.02);
+        engine.delay.reset(sampleRate, 0.02);
         engine.lastLowCut = engine.lastHighCut = 0.0f;
         engine.wasActive = false;
     }
@@ -333,33 +307,38 @@ void GuitarImpulseLoaderAudioProcessor::processBlock(juce::AudioBuffer<float>& b
     for (size_t i = 0; i < active.size(); ++i)
     {
         auto& engine = slotEngines[i];
-        engine.consume();
         const auto& slot = slotParameters[i];
         active[i] = engine.hasIR.load(std::memory_order_relaxed)
             && (solo >= 0 ? static_cast<int>(i) == solo : slot.bypass->load() < 0.5f);
         if (active[i])
         {
             anyActive = true;
-            const auto signedVolume = signedGain(static_cast<int>(i), engine.positive,
+            const auto signedVolume = signedGain(static_cast<int>(i), engine.positive.load(std::memory_order_relaxed),
                                                  global, automatic, targetPositive);
             const auto low = slot.lowCut->load();
             const auto high = slot.highCut->load();
             if (!engine.wasActive)
             {
                 engine.reset();
-                engine.gain.setCurrentAndTargetValue(signedVolume);
+                engine.gain.setCurrentAndTargetValue(0.0f);
+                engine.delay.setCurrentAndTargetValue(delayInSamples(slot.delay->load(), processingRate));
+                engine.lowEngaged = engine.highEngaged = false;
                 engine.lowCut.setCurrentAndTargetValue(low);
                 engine.highCut.setCurrentAndTargetValue(high);
             }
             engine.gain.setTargetValue(signedVolume);
             engine.lowCut.setTargetValue(low);
             engine.highCut.setTargetValue(high);
-            engine.delayLine.setDelay(delayInSamples(slot.delay->load(), processingRate));
+            engine.delay.setTargetValue(delayInSamples(slot.delay->load(), processingRate));
         }
         engine.wasActive = active[i];
     }
     if (!anyActive)
+    {
+        if (solo >= 0)
+            buffer.clear();
         return;
+    }
 
     const int preparedBlockSize = mixBuffer.getNumSamples();
     for (int offset = 0; offset < buffer.getNumSamples();)
@@ -388,18 +367,27 @@ void GuitarImpulseLoaderAudioProcessor::processBlock(juce::AudioBuffer<float>& b
                 const float high = engine.highCut.skip(size);
                 if (low > minimumLowCut)
                 {
+                    if (!engine.lowEngaged)
+                        engine.lowCutFilter.reset();
+                    engine.lowEngaged = true;
                     if (low != engine.lastLowCut)
-                        *engine.lowCutFilter.state = ArrayCoefficients::makeHighPass(processingRate, filterFrequency(low, processingRate));
+                        setCoefficientsInPlace(engine.lowCutFilter, ArrayCoefficients::makeHighPass(processingRate, filterFrequency(low, processingRate)));
                     engine.lowCutFilter.process(context);
                 }
+                engine.lowEngaged = engine.lowEngaged && low > minimumLowCut;
                 if (high < maximumHighCut)
                 {
+                    if (!engine.highEngaged)
+                        engine.highCutFilter.reset();
+                    engine.highEngaged = true;
                     if (high != engine.lastHighCut)
-                        *engine.highCutFilter.state = ArrayCoefficients::makeLowPass(processingRate, filterFrequency(high, processingRate));
+                        setCoefficientsInPlace(engine.highCutFilter, ArrayCoefficients::makeLowPass(processingRate, filterFrequency(high, processingRate)));
                     engine.highCutFilter.process(context);
                 }
+                engine.highEngaged = engine.highEngaged && high < maximumHighCut;
                 engine.lastLowCut = low;
                 engine.lastHighCut = high;
+                engine.delayLine.setDelay(engine.delay.skip(size));
                 engine.delayLine.process(context);
                 const float startGain = engine.gain.getCurrentValue();
                 scratch.applyGainRamp(start, size, startGain, engine.gain.skip(size));

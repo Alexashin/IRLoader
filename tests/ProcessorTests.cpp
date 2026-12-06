@@ -303,9 +303,11 @@ struct ProcessorTests : public juce::UnitTest
             expect(p.loadImpulse(0, stereo));
             prepare(p, 48000.0, 32);
             juce::AudioBuffer<float> buffer(1, 1501);
+            juce::MidiBuffer midi;
+            buffer.clear();
+            p.processBlock(buffer, midi); // слот включается с нарастанием gain, прогреваем
             buffer.clear();
             buffer.setSample(0, 0, 1.0f);
-            juce::MidiBuffer midi;
             p.processBlock(buffer, midi);
             expectEquals(peakPosition(buffer), 37);
             expectWithinAbsoluteError(buffer.getSample(0, 37), 0.5f * p.getGlobalGain(), 1.0e-4f);

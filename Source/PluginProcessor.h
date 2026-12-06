@@ -87,12 +87,6 @@ private:
         bool positive = true;
     };
 
-    struct LoadRequest
-    {
-        Impulse impulse;
-        LoadRequest* next = nullptr;
-    };
-
     using Filter = juce::dsp::ProcessorDuplicator<juce::dsp::IIR::Filter<float>,
                                                   juce::dsp::IIR::Coefficients<float>>;
 
@@ -101,19 +95,17 @@ private:
         explicit SlotEngine(juce::dsp::ConvolutionMessageQueue& queue) : convolution(queue) {}
         ~SlotEngine();
         void publish(const Impulse&);
-        void consume();
         void reset();
-        void reclaim();
 
         juce::dsp::Convolution convolution;
         Filter lowCutFilter, highCutFilter;
-        juce::dsp::DelayLine<float> delayLine;
+        juce::dsp::DelayLine<float, juce::dsp::DelayLineInterpolationTypes::Linear> delayLine;
         juce::AudioBuffer<float> scratchBuffer;
-        juce::SmoothedValue<float> gain, lowCut, highCut;
+        juce::SmoothedValue<float> gain, lowCut, highCut, delay;
+        bool lowEngaged = false, highEngaged = false;
         float lastLowCut = 0.0f, lastHighCut = 0.0f;
-        std::atomic<LoadRequest*> pending { nullptr }, retired { nullptr };
         std::atomic<bool> hasIR { false };
-        bool positive = true;
+        std::atomic<bool> positive { true };
         bool wasActive = false;
     };
 

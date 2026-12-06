@@ -32,6 +32,7 @@ juce_add_plugin(IRLoader
 file(GLOB IRLOADER_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/Source/*.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Source/components/*.cpp")
+set(IRLOADER_SOURCES_ALL ${IRLOADER_SOURCES})
 target_sources(IRLoader PRIVATE ${IRLOADER_SOURCES})
 target_include_directories(IRLoader PRIVATE Source)
 

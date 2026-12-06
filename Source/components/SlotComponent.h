@@ -4,8 +4,7 @@
 #include "../PluginProcessor.h"
 #include "LayoutConstants.h"
 #include "CustomLookAndFeel.h"
-class SlotComponent : public juce::Component,
-    public juce::ChangeListener
+class SlotComponent : public juce::Component
 {
 public:
     SlotComponent(GuitarImpulseLoaderAudioProcessor& processor,
@@ -14,20 +13,8 @@ public:
     ~SlotComponent() override;
     void resized() override;
     void paint(juce::Graphics&) override;
-    void updateFileLabel();
-    void loadImpulse();
-    void clearImpulse();
     void updateControls();
-    void changeListenerCallback(juce::ChangeBroadcaster*) override;
-    juce::TextButton& getLoadButton()    noexcept { return loadButton; }
-    juce::ToggleButton& getBypassButton()  noexcept { return bypassButton; }
-    juce::ToggleButton& getPhaseButton()   noexcept { return phaseButton; }
-    juce::TextButton& getClearButton()   noexcept { return clearButton; }
-    juce::Slider& getVolumeSlider()  noexcept { return volumeSlider; }
-    juce::Slider& getLowCutSlider()  noexcept { return lowCutSlider; }
-    juce::Slider& getHighCutSlider() noexcept { return highCutSlider; }
-    juce::Slider& getDelaySlider()   noexcept { return delaySlider; }
-    juce::Label& getFileLabel()     noexcept { return fileLabel; }
+    void setAutomaticPhase(bool enabled);
 private:
     GuitarImpulseLoaderAudioProcessor& audioProcessor;
     const int          slotIndex;
@@ -51,11 +38,16 @@ private:
     juce::Label delayLabel;
     juce::ComboBox irDropdown;
     juce::Label    irDropdownLabel;
+    juce::Array<juce::File> folderFiles;
     std::unique_ptr<juce::FileChooser> fileChooser;
+    std::optional<juce::AudioProcessorValueTreeState::ButtonAttachment> bypassAttachment, phaseAttachment;
+    std::optional<juce::AudioProcessorValueTreeState::SliderAttachment> volumeAttachment,
+        lowCutAttachment, highCutAttachment, delayAttachment;
     void setupControls();
-    void refreshIRDropdown();
+    void updateFileLabel();
+    void loadImpulse();
+    void clearImpulse();
     void applyCustomLookAndFeel();
-    void updateUIFromParameters();
     void stepIR(int delta);
     void showRecentMenu();
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(SlotComponent)

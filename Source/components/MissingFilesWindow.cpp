@@ -1,17 +1,11 @@
 #include "MissingFilesWindow.h"
-MissingFilesWindow::MissingFilesWindow(const juce::StringArray& missingFilesList,
-                                       const juce::StringArray& slotNames,
-                                       const juce::Array<int>& slotIndices)
+MissingFilesWindow::MissingFilesWindow(const GuitarImpulseLoaderAudioProcessor::MissingFiles& paths)
 {
     setSize(600, 500);
     setOpaque(true);
-    for (int i = 0; i < missingFilesList.size(); ++i)
-    {
-        auto file = juce::File(missingFilesList[i]);
-        const int actualIndex = (i < slotIndices.size() ? slotIndices[i] : i);
-        auto slotName = i < slotNames.size() ? slotNames[i] : ("Slot " + juce::String(actualIndex + 1));
-        missingFiles.add(MissingFileInfo(file, actualIndex, slotName));
-    }
+    for (size_t i = 0; i < paths.size(); ++i)
+        if (paths[i] != juce::File())
+            missingFiles.add({ paths[i], static_cast<int>(i), "Slot " + juce::String(i + 1) });
     setupComponents();
     updateCurrentFileDisplay();
     updateFileListDisplay();
@@ -24,29 +18,29 @@ MissingFilesWindow::~MissingFilesWindow()
 void MissingFilesWindow::setupComponents()
 {
     titleLabel.setText("Missing Impulse Response Files", juce::dontSendNotification);
-    titleLabel.setFont(juce::Font(LayoutConstants::TITLE_FONT_SIZE, juce::Font::bold));
+    titleLabel.setFont(juce::Font(juce::FontOptions(LayoutConstants::TITLE_FONT_SIZE, juce::Font::bold)));
     titleLabel.setColour(juce::Label::textColourId, LayoutConstants::TEXT_COLOR);
     titleLabel.setJustificationType(juce::Justification::centred);
     addAndMakeVisible(titleLabel);
     descriptionLabel.setText("Some impulse response files could not be found. You can locate them or skip all.", juce::dontSendNotification);
-    descriptionLabel.setFont(juce::Font(LayoutConstants::LABEL_FONT_SIZE));
+    descriptionLabel.setFont(juce::Font(juce::FontOptions(LayoutConstants::LABEL_FONT_SIZE)));
     descriptionLabel.setColour(juce::Label::textColourId, LayoutConstants::TEXT_COLOR);
     descriptionLabel.setJustificationType(juce::Justification::centred);
     addAndMakeVisible(descriptionLabel);
     currentFileLabel.setText("Current File:", juce::dontSendNotification);
-    currentFileLabel.setFont(juce::Font(LayoutConstants::HEADER_FONT_SIZE, juce::Font::bold));
+    currentFileLabel.setFont(juce::Font(juce::FontOptions(LayoutConstants::HEADER_FONT_SIZE, juce::Font::bold)));
     currentFileLabel.setColour(juce::Label::textColourId, LayoutConstants::TEXT_COLOR);
     addAndMakeVisible(currentFileLabel);
     filePathEditor.setReadOnly(true);
     filePathEditor.setMultiLine(false);
-    filePathEditor.setFont(juce::Font(LayoutConstants::LABEL_FONT_SIZE));
+    filePathEditor.setFont(juce::Font(juce::FontOptions(LayoutConstants::LABEL_FONT_SIZE)));
     filePathEditor.setColour(juce::TextEditor::backgroundColourId, juce::Colour(0xff2a2a2a));
     filePathEditor.setColour(juce::TextEditor::textColourId, LayoutConstants::TEXT_COLOR);
     filePathEditor.setColour(juce::TextEditor::highlightColourId, LayoutConstants::ACCENT_COLOR);
     addAndMakeVisible(filePathEditor);
     fileListEditor.setReadOnly(true);
     fileListEditor.setMultiLine(true);
-    fileListEditor.setFont(juce::Font(LayoutConstants::SMALL_FONT_SIZE));
+    fileListEditor.setFont(juce::Font(juce::FontOptions(LayoutConstants::SMALL_FONT_SIZE)));
     fileListEditor.setColour(juce::TextEditor::backgroundColourId, juce::Colour(0xff2a2a2a));
     fileListEditor.setColour(juce::TextEditor::textColourId, LayoutConstants::TEXT_COLOR);
     addAndMakeVisible(fileListEditor);
@@ -57,7 +51,7 @@ void MissingFilesWindow::setupComponents()
     skipAllButton.addListener(this);
     addAndMakeVisible(skipAllButton);
     progressLabel.setText("", juce::dontSendNotification);
-    progressLabel.setFont(juce::Font(LayoutConstants::SMALL_FONT_SIZE));
+    progressLabel.setFont(juce::Font(juce::FontOptions(LayoutConstants::SMALL_FONT_SIZE)));
     progressLabel.setColour(juce::Label::textColourId, LayoutConstants::TEXT_COLOR);
     progressLabel.setJustificationType(juce::Justification::centred);
     addAndMakeVisible(progressLabel);
@@ -97,8 +91,7 @@ void MissingFilesWindow::buttonClicked(juce::Button* button)
     }
     else if (button == &skipAllButton)
     {
-        if (onSkipAll) onSkipAll();
-        if (auto* w = findParentComponentOfClass<juce::DialogWindow>()) w->closeButtonPressed();
+        if (onClose) onClose();
     }
 }
 void MissingFilesWindow::updateCurrentFileDisplay()
@@ -132,51 +125,41 @@ void MissingFilesWindow::showFileChooserForCurrentFile()
         fileInfo.originalFile.getParentDirectory(),
         "*.wav;*.aif;*.aiff;*.mp3;*.flac",
         true);
-    int fileSlotIndex = fileInfo.slotIndex;
-    int fileItemIndex = currentFileIndex;
+    const juce::Component::SafePointer<MissingFilesWindow> window(this);
     fileChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-        [this, fileSlotIndex, fileItemIndex](const juce::FileChooser& chooser)
+        [window, index = currentFileIndex](const juce::FileChooser& chooser)
         {
-            auto result = chooser.getResult();
-            if (result.existsAsFile())
+            if (window == nullptr)
+                return;
+            const auto result = chooser.getResult();
+            auto& currentFile = window->missingFiles.getReference(index);
+            window->fileChooser.reset();
+            if (result == juce::File())
+                return;
+
+            if (window->onLocate && window->onLocate(currentFile.slotIndex, currentFile.originalFile, result))
             {
-                if (fileItemIndex >= 0 && fileItemIndex < missingFiles.size())
-                    missingFiles.getReference(fileItemIndex).isResolved = true;
-                if (onLocateNext) onLocateNext(fileSlotIndex, result);
-                updateFileListDisplay();
-                moveToNextFile();
+                currentFile.isResolved = true;
+                window->updateFileListDisplay();
+                window->moveToNextFile();
             }
-            fileChooser.reset();
+            else
+            {
+                juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
+                    "Locate impulse response", "Could not load:\n" + result.getFullPathName());
+            }
         });
 }
+
 void MissingFilesWindow::moveToNextFile()
 {
-    for (int i = currentFileIndex + 1; i < missingFiles.size(); ++i)
-    {
-        if (!missingFiles[i].isResolved)
-        {
-            currentFileIndex = i;
-            updateCurrentFileDisplay();
-            return;
-        }
-    }
-    if (areAllFilesProcessed())
-    {
-        if (onSkipAll) onSkipAll();
-        if (auto* w = findParentComponentOfClass<juce::DialogWindow>()) w->closeButtonPressed();
-    }
-    else
-    {
-        currentFileIndex++;
+    ++currentFileIndex;
+    if (currentFileIndex < missingFiles.size())
         updateCurrentFileDisplay();
-    }
+    else if (onClose)
+        onClose();
 }
-bool MissingFilesWindow::areAllFilesProcessed() const
-{
-    for (const auto& fileInfo : missingFiles)
-        if (!fileInfo.isResolved) return false;
-    return true;
-}
+
 void MissingFilesWindow::updateFileListDisplay()
 {
     juce::String listText;

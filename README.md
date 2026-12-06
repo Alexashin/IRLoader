@@ -4,15 +4,15 @@
 
 ## Возможности
 - 4 слота IR (WAV, AIFF, FLAC, MP3), загрузка кнопкой, из глобальной папки (выпадающий список, кнопки `<` / `>`) или из списка последних файлов (10 на слот).
-- На слот: громкость (0..2), фильтры Low Cut (20 Гц..) и High Cut (..20 кГц), задержка до 1 с, инверсия фазы, Bypass, Solo, Clear.
-- Общий gain (по умолчанию -13 дБ) и Auto Phase: выравнивание полярности IR по пику (режимы NORMAL / INVERTED).
+- На слот: громкость от −24 до +12 дБ, фильтры Low Cut (20–1000 Гц) и High Cut (1–20 кГц), задержка до 5 мс, инверсия фазы, Bypass, Solo, Clear.
+- Общий gain по умолчанию −13 дБ. Если активных слотов нет, вход проходит с исходным уровнем. Auto Phase выравнивает полярность IR по пику в режиме NORMAL или INVERTED.
 - Export IR: рендер суммы всех активных слотов (с фильтрами, задержкой, фазой и gain) в 32-битный WAV.
 - Пресеты (XML): Save / Load Preset, папка по умолчанию `Документы/studio600/IRLoader/Presets`.
 - Состояние сессии хранится в проекте DAW; при пропаже файла IR показывается окно поиска (Locate / Skip All).
 
 ## Структура
 ```
-GuitarImpulseLoader.jucer      проект Projucer (VS2022: VST3 + Standalone)
+CMakeLists.txt                 сборка VST3, Standalone и тестов
 Source/
   PluginProcessor.*            DSP, слоты, состояние, пресеты, экспорт
   PluginEditor.*               главное окно 1000x650
@@ -25,9 +25,6 @@ CLAUDE.md                      контекст для работы с ИИ-ас
 ```
 
 ## Сборка
-Готовой системы сборки нет. Сейчас доступен только проект Projucer; пути модулей в нём указывают на чужие каталоги (`/home/max/JUCE/modules`, `C:/JUCE/modules`), их нужно заменить на свой JUCE. Нужны модули: audio_basics, audio_devices, audio_formats, audio_plugin_client, audio_processors, audio_utils, core, data_structures, dsp, events, graphics, gui_basics, gui_extra. Целевая платформа в `.jucer`: Visual Studio 2022.
+На Windows запустите `powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\build.ps1`. Нужны Visual Studio с поддержкой C++, CMake и Ninja. CMake ищет JUCE в `../AudioPlugins_Workspace/libs/JUCE`. Другой путь можно задать параметром `IRLOADER_JUCE_DIR`.
 
-Планируется перевод на CMake (`juce_add_plugin`), чтобы собирать из командной строки.
-
-## Статус
-Рабочий прототип без автотестов. Список известных рисков смотрите в `CLAUDE.md` (раздел «Известные риски») и в `docs/ARCHITECTURE.md`.
+Из корня репозитория запустите `ctest --test-dir build/Debug --output-on-failure`, чтобы проверить состояние, пресеты, экспорт и DSP.

@@ -1,5 +1,4 @@
 #include "MainControlsComponent.h"
-#include "../PluginEditor.h"
 MainControlsComponent::MainControlsComponent(GuitarImpulseLoaderAudioProcessor& processor,
     CustomLookAndFeel* lookAndFeelPtr)
     : audioProcessor(processor)
@@ -7,6 +6,13 @@ MainControlsComponent::MainControlsComponent(GuitarImpulseLoaderAudioProcessor& 
 {
     setupControls();
     applyCustomLookAndFeel();
+    auto& state = audioProcessor.getParameters();
+    gainAttachment.emplace(state, "gain", gainSlider);
+    autoPhaseAttachment.emplace(state, "autoPhase", autoPhaseButton);
+    phaseDirectionAttachment.emplace(state, "autoPhasePositive", phaseDirectionButton);
+    updateGainValueDisplay();
+    refreshPhaseDirection();
+    refreshFolder();
 }
 MainControlsComponent::~MainControlsComponent()
 {
@@ -18,54 +24,24 @@ void MainControlsComponent::setupControls()
 {
     gainSlider.setSliderStyle(juce::Slider::Rotary);
     gainSlider.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 80, 25);
-    gainSlider.setRange(LayoutConstants::GAIN_DB_MIN, LayoutConstants::GAIN_DB_MAX, 0.1);
-    gainSlider.setSkewFactorFromMidPoint(-6.0);
-    gainSlider.setValue(juce::Decibels::gainToDecibels(audioProcessor.getGlobalGain()),
-        juce::dontSendNotification);
-    gainSlider.onValueChange = [this]
-        {
-            audioProcessor.setGlobalGain(
-                juce::Decibels::decibelsToGain((float)gainSlider.getValue()));
-            updateGainValueDisplay();
-        };
+    gainSlider.onValueChange = [this] { updateGainValueDisplay(); };
     addAndMakeVisible(gainSlider);
     gainLabel.setText("MAIN GAIN", juce::dontSendNotification);
     gainLabel.setJustificationType(juce::Justification::centred);
-    gainLabel.setFont(juce::Font(LayoutConstants::HEADER_FONT_SIZE, juce::Font::bold));
+    gainLabel.setFont(juce::Font(juce::FontOptions(LayoutConstants::HEADER_FONT_SIZE, juce::Font::bold)));
     addAndMakeVisible(gainLabel);
     gainValueLabel.setJustificationType(juce::Justification::centred);
-    gainValueLabel.setFont(juce::Font(LayoutConstants::LABEL_FONT_SIZE));
+    gainValueLabel.setFont(juce::Font(juce::FontOptions(LayoutConstants::LABEL_FONT_SIZE)));
     addAndMakeVisible(gainValueLabel);
-    updateGainValueDisplay();
     autoPhaseButton.setButtonText("AUTO PHASE");
-    autoPhaseButton.setToggleState(audioProcessor.getAutoPhaseEnabled(), juce::dontSendNotification);
-    autoPhaseButton.onClick = [this]
-        {
-            audioProcessor.setAutoPhaseEnabled(autoPhaseButton.getToggleState());
-        };
     addAndMakeVisible(autoPhaseButton);
-    auto updatePhaseDirText = [this]
-        {
-            phaseDirectionButton.setButtonText(
-                audioProcessor.getAutoPhasePositive() ? "NORMAL" : "INVERTED");
-        };
-    updatePhaseDirText();
-    phaseDirectionButton.onClick = [this, updatePhaseDirText]
-        {
-            audioProcessor.setAutoPhasePositive(!audioProcessor.getAutoPhasePositive());
-            updatePhaseDirText();
-        };
+    phaseDirectionButton.onStateChange = [this] { refreshPhaseDirection(); };
     addAndMakeVisible(phaseDirectionButton);
-    irFolderEditor.setReadOnly(false);
-    irFolderEditor.setText(audioProcessor.getGlobalIRFolder().getFullPathName());
-    irFolderEditor.onTextChange = [this]
-        {
-            juce::File f(irFolderEditor.getText());
-            if (f.isDirectory())
-                audioProcessor.setGlobalIRFolder(f);
-        };
+    irFolderEditor.onReturnKey = [this] { applyFolderText(); };
+    irFolderEditor.onFocusLost = [this] { applyFolderText(); };
     addAndMakeVisible(irFolderEditor);
-    irFolderBrowseButton.onClick = [this]
+    const SafePointer<MainControlsComponent> component(this);
+    irFolderBrowseButton.onClick = [this, component]
         {
             irFolderChooser = std::make_unique<juce::FileChooser>(
                 "Select IR folder",
@@ -73,47 +49,49 @@ void MainControlsComponent::setupControls()
                 "*", true);
             irFolderChooser->launchAsync(
                 juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
-                [this](const juce::FileChooser& fc)
+                [component](const juce::FileChooser& chooser)
                 {
-                    auto result = fc.getResult();
-                    if (result.isDirectory())
-                        audioProcessor.setLastBrowsedDirectory(result);
-                    if (result.isDirectory())
+                    if (component == nullptr)
+                        return;
+                    const auto directory = chooser.getResult();
+                    component->irFolderChooser.reset();
+                    if (directory.isDirectory())
                     {
-                        irFolderEditor.setText(result.getFullPathName());
-                        audioProcessor.setGlobalIRFolder(result);
+                        component->audioProcessor.setLastBrowsedDirectory(directory);
+                        component->audioProcessor.setGlobalIRFolder(directory);
+                        component->refreshFolder();
                     }
-                    irFolderChooser.reset();
                 });
         };
     addAndMakeVisible(irFolderBrowseButton);
     exportButton.setTooltip("Export the current summed impulse response as a WAV file");
     exportButton.onClick = [this] { audioProcessor.exportSummedImpulse(); };
     addAndMakeVisible(exportButton);
-    savePresetButton.onClick = [this]
+    savePresetButton.onClick = [this, component]
         {
             presetChooser = std::make_unique<juce::FileChooser>(
                 "Save Preset",
                 GuitarImpulseLoaderAudioProcessor::getDefaultPresetsFolder(),
                 "*.xml");
             presetChooser->launchAsync(
-                juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles,
-                [this](const juce::FileChooser& fc)
+                juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
+                    | juce::FileBrowserComponent::warnAboutOverwriting,
+                [component](const juce::FileChooser& chooser)
                 {
-                    auto file = fc.getResult().withFileExtension("xml");
-                    if (file != juce::File{})
-                    {
-                        if (!audioProcessor.savePreset(file))
-                            juce::AlertWindow::showMessageBoxAsync(
-                                juce::AlertWindow::WarningIcon,
-                                "Save Preset",
-                                "Failed to save preset to:\n" + file.getFullPathName());
-                    }
-                    presetChooser.reset();
+                    if (component == nullptr)
+                        return;
+                    const auto result = chooser.getResult();
+                    component->presetChooser.reset();
+                    if (result == juce::File())
+                        return;
+                    const auto file = result.withFileExtension("xml");
+                    if (!component->audioProcessor.savePreset(file))
+                        juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::WarningIcon,
+                            "Save Preset", "Failed to save preset to:\n" + file.getFullPathName());
                 });
         };
     addAndMakeVisible(savePresetButton);
-    loadPresetButton.onClick = [this]
+    loadPresetButton.onClick = [this, component]
         {
             presetChooser = std::make_unique<juce::FileChooser>(
                 "Load Preset",
@@ -121,29 +99,16 @@ void MainControlsComponent::setupControls()
                 "*.xml");
             presetChooser->launchAsync(
                 juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-                [this](const juce::FileChooser& fc)
+                [component](const juce::FileChooser& chooser)
                 {
-                    auto file = fc.getResult();
-                    if (file.existsAsFile())
-                    {
-                        if (audioProcessor.loadPreset(file))
-                        {
-                            if (auto* editor = dynamic_cast<GuitarImpulseLoaderAudioProcessorEditor*> (
-                                audioProcessor.getActiveEditor()))
-                                editor->refreshAllComponents();
-                            else
-                                refreshFromProcessor();
-                        }
-                        else
-                        {
-                            juce::AlertWindow::showMessageBoxAsync(
-                                juce::AlertWindow::WarningIcon,
-                                "Load Preset",
-                                "Failed to load preset:\n" + file.getFullPathName()
-                                + "\n\nMake sure the file is a valid IRLoader preset.");
-                        }
-                    }
-                    presetChooser.reset();
+                    if (component == nullptr)
+                        return;
+                    const auto file = chooser.getResult();
+                    component->presetChooser.reset();
+                    if (file != juce::File() && !component->audioProcessor.loadPreset(file))
+                        juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::WarningIcon,
+                            "Load Preset", "Failed to load preset:\n" + file.getFullPathName()
+                            + "\n\nMake sure the file is a valid IRLoader preset.");
                 });
         };
     addAndMakeVisible(loadPresetButton);
@@ -178,13 +143,31 @@ void MainControlsComponent::updateGainValueDisplay()
     const double db = gainSlider.getValue();
     gainValueLabel.setText(juce::String(db, 1) + " dB", juce::dontSendNotification);
 }
-void MainControlsComponent::refreshFromProcessor()
+void MainControlsComponent::refreshFolder()
 {
-    gainSlider.setValue(juce::Decibels::gainToDecibels(audioProcessor.getGlobalGain()),
-        juce::dontSendNotification);
-    updateGainValueDisplay();
-    autoPhaseButton.setToggleState(audioProcessor.getAutoPhaseEnabled(), juce::dontSendNotification);
-    phaseDirectionButton.setButtonText(audioProcessor.getAutoPhasePositive() ? "NORMAL" : "INVERTED");
-    irFolderEditor.setText(audioProcessor.getGlobalIRFolder().getFullPathName(),
-        juce::dontSendNotification);
+    const auto folder = audioProcessor.getGlobalIRFolder();
+    if (folder != displayedFolder)
+    {
+        displayedFolder = folder;
+        irFolderEditor.setText(folder.getFullPathName(), juce::dontSendNotification);
+    }
+}
+
+void MainControlsComponent::refreshPhaseDirection()
+{
+    phaseDirectionButton.setButtonText(phaseDirectionButton.getToggleState() ? "NORMAL" : "INVERTED");
+}
+
+void MainControlsComponent::applyFolderText()
+{
+    const auto path = irFolderEditor.getText().trim();
+    if (!juce::File::isAbsolutePath(path))
+        return;
+
+    const juce::File folder(path);
+    if (folder.isDirectory() && folder != displayedFolder)
+    {
+        audioProcessor.setGlobalIRFolder(folder);
+        refreshFolder();
+    }
 }

@@ -2,19 +2,18 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "LayoutConstants.h"
+#include "../PluginProcessor.h"
 class MissingFilesWindow : public juce::Component,
                            public juce::Button::Listener
 {
 public:
-    MissingFilesWindow(const juce::StringArray& missingFiles,
-                       const juce::StringArray& slotNames = {},
-                       const juce::Array<int>& slotIndices = {});
+    explicit MissingFilesWindow(const GuitarImpulseLoaderAudioProcessor::MissingFiles&);
     ~MissingFilesWindow() override;
     void paint(juce::Graphics& g) override;
     void resized() override;
     void buttonClicked(juce::Button* button) override;
-    std::function<void(int, const juce::File&)> onLocateNext;
-    std::function<void()> onSkipAll;
+    std::function<bool(int, const juce::File&, const juce::File&)> onLocate;
+    std::function<void()> onClose;
 private:
     juce::Label titleLabel;
     juce::Label descriptionLabel;
@@ -42,7 +41,6 @@ private:
     void updateProgress();
     void showFileChooserForCurrentFile();
     void moveToNextFile();
-    bool areAllFilesProcessed() const;
     void updateFileListDisplay();
     static juce::String formatFilePath(const juce::File& file);
 };

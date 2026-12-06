@@ -1,6 +1,138 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
-GuitarImpulseLoaderAudioProcessor::GuitarImpulseLoaderAudioProcessor()
+
+namespace
+{
+constexpr auto stateType = "IRLoaderState";
+constexpr float minimumGainDb = -24.0f;
+constexpr float maximumGainDb = 12.0f;
+constexpr float defaultGainDb = -13.0f;
+constexpr float minimumLowCut = 20.0f;
+constexpr float maximumHighCut = 20000.0f;
+constexpr float cutoffBoundary = 1000.0f;
+constexpr int controlBlockSize = 32;
+constexpr int maxRecent = 10;
+float delayInSamples(float milliseconds, double rate)
+{
+    return static_cast<float>(rate * milliseconds / 1000.0);
+}
+
+constexpr auto audioExtensions = "*.wav;*.aif;*.aiff;*.flac;*.mp3";
+
+juce::String slotName(int i) { return "Slot" + juce::String(i); }
+juce::String recentPrefix(int i) { return "recentIR_" + juce::String(i) + "_"; }
+
+juce::File absoluteFile(const juce::String& path)
+{
+    return juce::File::isAbsolutePath(path) ? juce::File(path) : juce::File();
+}
+
+float gainToDb(float gain)
+{
+    return juce::Decibels::gainToDecibels(gain, minimumGainDb);
+}
+
+float filterFrequency(float hz, double rate)
+{
+    return juce::jmin(hz, static_cast<float>(rate * 0.499));
+}
+
+using ArrayCoefficients = juce::dsp::IIR::ArrayCoefficients<float>;
+
+// ValueTree's decoder trusts child counts and variant lengths. Bound the binary
+// structure before passing host-provided data to it. This schema uses scalar variants.
+bool readSize(juce::MemoryInputStream& input, int& size)
+{
+    if (input.isExhausted())
+        return false;
+    const auto bytes = static_cast<unsigned char>(input.readByte());
+    if (bytes > 3 || input.getNumBytesRemaining() < bytes)
+        return false;
+    size = 0;
+    for (unsigned i = 0; i < bytes; ++i)
+        size |= static_cast<int>(static_cast<unsigned char>(input.readByte())) << (8 * i);
+    return true;
+}
+
+bool skipName(juce::MemoryInputStream& input)
+{
+    const auto start = input.getPosition();
+    for (int i = 0; i < 128 && !input.isExhausted(); ++i)
+        if (input.readByte() == 0)
+            return input.getPosition() > start + 1;
+    return false;
+}
+
+bool validateTree(juce::MemoryInputStream& input, int depth)
+{
+    int properties = 0;
+    if (depth > 2 || !skipName(input) || !readSize(input, properties) || properties > 32)
+        return false;
+
+    for (int i = 0; i < properties; ++i)
+    {
+        int length = 0;
+        if (!skipName(input) || !readSize(input, length) || length < 1
+            || length > input.getNumBytesRemaining())
+            return false;
+
+        // JUCE's scalar variant markers (int, bool, double, string and int64).
+        switch (input.readByte())
+        {
+            case 1: if (length != 5) return false; break;
+            case 2:
+            case 3: if (length != 1) return false; break;
+            case 4:
+            case 6: if (length != 9) return false; break;
+            case 5: if (length < 2) return false; break;
+            default: return false;
+        }
+        input.skipNextBytes(length - 1);
+    }
+
+    int children = 0;
+    if (!readSize(input, children) || children > 32)
+        return false;
+    for (int i = 0; i < children; ++i)
+        if (!validateTree(input, depth + 1))
+            return false;
+    return true;
+}
+
+float readNumber(const juce::ValueTree& tree, const juce::Identifier& property, float fallback)
+{
+    const auto value = static_cast<float>(tree.getProperty(property, fallback));
+    return std::isfinite(value) ? value : fallback;
+}
+
+SlotParams readSlot(const juce::ValueTree& tree)
+{
+    SlotParams result;
+    result.impulseFile = absoluteFile(tree.getProperty("filePath").toString());
+    result.bypassed = tree.getProperty("bypassed", false);
+    result.phaseInverted = tree.getProperty("phaseInverted", false);
+    result.volume = readNumber(tree, "volume", 1.0f);
+    result.lowCutFreq = readNumber(tree, "lowCutFreq", minimumLowCut);
+    result.highCutFreq = readNumber(tree, "highCutFreq", maximumHighCut);
+    result.delayTime = readNumber(tree, "delayTime", 0.0f);
+    return result;
+}
+
+juce::ValueTree writeSlot(int i, const SlotParams& slot)
+{
+    juce::ValueTree tree(slotName(i));
+    tree.setProperty("filePath", slot.impulseFile.getFullPathName(), nullptr);
+    tree.setProperty("bypassed", slot.bypassed, nullptr);
+    tree.setProperty("phaseInverted", slot.phaseInverted, nullptr);
+    tree.setProperty("volume", slot.volume, nullptr);
+    tree.setProperty("lowCutFreq", slot.lowCutFreq, nullptr);
+    tree.setProperty("highCutFreq", slot.highCutFreq, nullptr);
+    tree.setProperty("delayTime", slot.delayTime, nullptr);
+    return tree;
+}
+}
+
+GuitarImpulseLoaderAudioProcessor::Preferences::Preferences()
 {
     juce::PropertiesFile::Options opts;
     opts.applicationName = JucePlugin_Name;
@@ -8,739 +140,844 @@ GuitarImpulseLoaderAudioProcessor::GuitarImpulseLoaderAudioProcessor()
     opts.folderName = JucePlugin_Manufacturer;
     opts.osxLibrarySubFolder = "Application Support";
     opts.storageFormat = juce::PropertiesFile::storeAsXML;
-    opts.millisecondsBeforeSaving = 0;
-    prefs = std::make_unique<juce::PropertiesFile>(opts);
-    for (auto& slot : slots)
-        slot.reset();
-    auto path = prefs->getValue("globalIRFolder");
-    if (path.isNotEmpty())
-        globalIRFolder = juce::File(path);
-    auto lastBrowsed = prefs->getValue("lastBrowsedDirectory");
-    if (lastBrowsed.isNotEmpty())
-        lastBrowsedDirectory = juce::File(lastBrowsed);
+    opts.millisecondsBeforeSaving = 1000;
+    opts.processLock = &processLock;
+    properties.setStorageParameters(opts);
+    properties.getUserSettings();
 }
+
+juce::String GuitarImpulseLoaderAudioProcessor::slotParameterID(int slot, juce::StringRef name)
+{
+    return "slot" + juce::String(slot) + "_" + name;
+}
+
+GuitarImpulseLoaderAudioProcessor::APVTS::ParameterLayout
+GuitarImpulseLoaderAudioProcessor::createParameterLayout()
+{
+    APVTS::ParameterLayout layout;
+    auto addBool = [&](const juce::String& id, const juce::String& name, bool value)
+    {
+        layout.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID(id, 1), name, value));
+    };
+    auto addFloat = [&](const juce::String& id, const juce::String& name,
+                        juce::NormalisableRange<float> range, float value, const juce::String& unit)
+    {
+        layout.add(std::make_unique<juce::AudioParameterFloat>(
+            juce::ParameterID(id, 1), name, range, value,
+            juce::AudioParameterFloatAttributes().withLabel(unit)));
+    };
+
+    const juce::NormalisableRange<float> gainRange { minimumGainDb, maximumGainDb, 0.1f };
+    addFloat("gain", "Gain", gainRange, defaultGainDb, "dB");
+    addBool("autoPhase", "Auto Phase", true);
+    addBool("autoPhasePositive", "Auto Phase Positive", true);
+    for (int i = 0; i < NUM_SLOTS; ++i)
+    {
+        const auto label = "Slot " + juce::String(i + 1) + " ";
+        juce::NormalisableRange<float> lowCutRange { minimumLowCut, cutoffBoundary, 1.0f };
+        lowCutRange.setSkewForCentre(200.0f);
+        addBool(slotParameterID(i, "bypass"), label + "Bypass", false);
+        addFloat(slotParameterID(i, "volume"), label + "Volume", gainRange, 0.0f, "dB");
+        addBool(slotParameterID(i, "phase"), label + "Phase", false);
+        addFloat(slotParameterID(i, "lowcut"), label + "Low Cut", lowCutRange, minimumLowCut, "Hz");
+        addFloat(slotParameterID(i, "highcut"), label + "High Cut",
+                 { cutoffBoundary, maximumHighCut, 1.0f }, maximumHighCut, "Hz");
+        addFloat(slotParameterID(i, "delay"), label + "Delay",
+                 { 0.0f, MAX_DELAY_MILLISECONDS, 0.01f }, 0.0f, "ms");
+    }
+    return layout;
+}
+
+GuitarImpulseLoaderAudioProcessor::GuitarImpulseLoaderAudioProcessor()
+    : AudioProcessor(BusesProperties().withInput("Input", juce::AudioChannelSet::stereo(), true)
+                                      .withOutput("Output", juce::AudioChannelSet::stereo(), true)),
+      parameters(*this, nullptr, stateType, createParameterLayout()),
+      slotEngines(createEngines(std::make_index_sequence<NUM_SLOTS>{}))
+{
+    for (int i = 0; i < NUM_SLOTS; ++i)
+    {
+        auto raw = [&](juce::StringRef key) { return parameters.getRawParameterValue(slotParameterID(i, key)); };
+        slotParameters[static_cast<size_t>(i)] = {
+            raw("bypass"), raw("volume"), raw("phase"), raw("lowcut"), raw("highcut"), raw("delay")
+        };
+    }
+    updateFolder(absoluteFile(prefs->properties.getUserSettings()->getValue("globalIRFolder")));
+}
+
 GuitarImpulseLoaderAudioProcessor::~GuitarImpulseLoaderAudioProcessor() = default;
+
+GuitarImpulseLoaderAudioProcessor::SlotEngine::~SlotEngine()
+{
+    delete pending.load();
+    reclaim();
+}
+
+void GuitarImpulseLoaderAudioProcessor::SlotEngine::reclaim()
+{
+    auto* request = retired.exchange(nullptr);
+    while (request != nullptr)
+    {
+        auto* next = request->next;
+        delete request;
+        request = next;
+    }
+}
+
+void GuitarImpulseLoaderAudioProcessor::SlotEngine::publish(const Impulse& impulse)
+{
+    reclaim();
+    auto request = std::make_unique<LoadRequest>();
+    request->impulse = impulse;
+    delete pending.exchange(request.release());
+}
+
+void GuitarImpulseLoaderAudioProcessor::SlotEngine::consume()
+{
+    // One control producer (serialised by controlLock) and one DSP consumer.
+    // Reclaim consumed requests on the control side, even when several loads coalesce.
+    if (pending.load(std::memory_order_relaxed) == nullptr)
+        return;
+
+    if (auto* request = pending.exchange(nullptr))
+    {
+        const bool loaded = request->impulse.samples.getNumSamples() > 0;
+        if (loaded)
+        {
+            positive = request->impulse.positive;
+            convolution.loadImpulseResponse(std::move(request->impulse.samples), request->impulse.sampleRate,
+                                            juce::dsp::Convolution::Stereo::yes,
+                                            juce::dsp::Convolution::Trim::no,
+                                            juce::dsp::Convolution::Normalise::no);
+        }
+        else
+        {
+            wasActive = false;
+        }
+        hasIR.store(loaded, std::memory_order_relaxed);
+
+        request->next = retired.load(std::memory_order_relaxed);
+        while (!retired.compare_exchange_weak(request->next, request,
+                                              std::memory_order_release, std::memory_order_relaxed)) {}
+    }
+}
+
+void GuitarImpulseLoaderAudioProcessor::SlotEngine::reset()
+{
+    convolution.reset();
+    lowCutFilter.reset();
+    highCutFilter.reset();
+    delayLine.reset();
+}
+
+bool GuitarImpulseLoaderAudioProcessor::isBusesLayoutSupported(const BusesLayout& layout) const
+{
+    const auto output = layout.getMainOutputChannelSet();
+    return layout.getMainInputChannelSet() == output
+        && (output == juce::AudioChannelSet::mono() || output == juce::AudioChannelSet::stereo());
+}
+
 void GuitarImpulseLoaderAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 {
-    juce::dsp::ProcessSpec spec;
-    spec.sampleRate = sampleRate;
-    spec.maximumBlockSize = static_cast<juce::uint32> (samplesPerBlock);
-    spec.numChannels = 2;
-    mixBuffer.setSize(2, samplesPerBlock);
-    const int maxDelaySamples = static_cast<int> (sampleRate * MAX_DELAY_SECONDS) + 1;
+    const auto channels = getTotalNumOutputChannels();
+    const auto preparedBlockSize = juce::jmax(1, samplesPerBlock);
+    const juce::dsp::ProcessSpec spec { sampleRate, static_cast<juce::uint32>(preparedBlockSize),
+                                                  static_cast<juce::uint32>(channels) };
+    processingRate = sampleRate;
+    exportRate.store(sampleRate);
+    mixBuffer.setSize(channels, preparedBlockSize);
+
+    constexpr std::array<float, 6> identity { 1, 0, 0, 1, 0, 0 };
     for (auto& engine : slotEngines)
     {
+        engine.consume();
         engine.convolution.prepare(spec);
+        *engine.lowCutFilter.state = identity;
+        *engine.highCutFilter.state = identity;
         engine.lowCutFilter.prepare(spec);
         engine.highCutFilter.prepare(spec);
-        engine.delayLine.setMaximumDelayInSamples(maxDelaySamples);
+        engine.delayLine.setMaximumDelayInSamples(
+            static_cast<int>(std::ceil(delayInSamples(MAX_DELAY_MILLISECONDS, sampleRate))));
         engine.delayLine.prepare(spec);
-        engine.scratchBuffer.setSize(2, samplesPerBlock);
+        engine.scratchBuffer.setSize(channels, preparedBlockSize);
+        engine.gain.reset(sampleRate, 0.01);
+        engine.lowCut.reset(sampleRate, 0.02);
+        engine.highCut.reset(sampleRate, 0.02);
+        engine.lastLowCut = engine.lastHighCut = 0.0f;
+        engine.wasActive = false;
     }
-    loadAvailableImpulses();
-    updateConvolution();
 }
+
 void GuitarImpulseLoaderAudioProcessor::releaseResources()
 {
     for (auto& engine : slotEngines)
     {
-        engine.convolution.reset();
-        engine.lowCutFilter.reset();
-        engine.highCutFilter.reset();
-        engine.delayLine.reset();
+        engine.reset();
+        engine.wasActive = false;
     }
+    processingRate = 0.0;
 }
-void GuitarImpulseLoaderAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,
-    juce::MidiBuffer& )
+
+void GuitarImpulseLoaderAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
 {
     juce::ScopedNoDenormals noDenormals;
+    const int channels = buffer.getNumChannels();
+    if (processingRate <= 0.0 || channels != mixBuffer.getNumChannels())
+        return;
+
+    const int solo = soloedSlot.load(std::memory_order_relaxed);
+    const auto global = getGlobalGain();
+    const bool automatic = getAutoPhaseEnabled();
+    const bool targetPositive = getAutoPhasePositive();
+    std::array<bool, NUM_SLOTS> active {};
     bool anyActive = false;
-    for (auto& s : slots)
-        if (s.isActive()) { anyActive = true; break; }
+    for (size_t i = 0; i < active.size(); ++i)
+    {
+        auto& engine = slotEngines[i];
+        engine.consume();
+        const auto& slot = slotParameters[i];
+        active[i] = engine.hasIR.load(std::memory_order_relaxed)
+            && (solo >= 0 ? static_cast<int>(i) == solo : slot.bypass->load() < 0.5f);
+        if (active[i])
+        {
+            anyActive = true;
+            const auto signedVolume = signedGain(static_cast<int>(i), engine.positive,
+                                                 global, automatic, targetPositive);
+            const auto low = slot.lowCut->load();
+            const auto high = slot.highCut->load();
+            if (!engine.wasActive)
+            {
+                engine.reset();
+                engine.gain.setCurrentAndTargetValue(signedVolume);
+                engine.lowCut.setCurrentAndTargetValue(low);
+                engine.highCut.setCurrentAndTargetValue(high);
+            }
+            engine.gain.setTargetValue(signedVolume);
+            engine.lowCut.setTargetValue(low);
+            engine.highCut.setTargetValue(high);
+            engine.delayLine.setDelay(delayInSamples(slot.delay->load(), processingRate));
+        }
+        engine.wasActive = active[i];
+    }
     if (!anyActive)
         return;
-    const int numChannels = buffer.getNumChannels();
-    const int numSamples = buffer.getNumSamples();
-    mixBuffer.setSize(numChannels, numSamples, false, false, true);
-    mixBuffer.clear();
-    for (int i = 0; i < NUM_SLOTS; ++i)
+
+    const int preparedBlockSize = mixBuffer.getNumSamples();
+    for (int offset = 0; offset < buffer.getNumSamples();)
     {
-        if (!slots[i].isActive())
-            continue;
-        auto& engine = slotEngines[i];
-        engine.scratchBuffer.setSize(numChannels, numSamples, false, false, true);
-        for (int ch = 0; ch < numChannels; ++ch)
-            engine.scratchBuffer.copyFrom(ch, 0, buffer, ch, 0, numSamples);
-        juce::dsp::AudioBlock<float>             block(engine.scratchBuffer);
-        juce::dsp::ProcessContextReplacing<float> ctx(block);
-        engine.convolution.process(ctx);
-        if (slots[i].lowCutFreq > 20.0f)
-            engine.lowCutFilter.process(ctx);
-        if (slots[i].highCutFreq < 20000.0f)
-            engine.highCutFilter.process(ctx);
-        engine.delayLine.process(ctx);
-        bool shouldInvert = slots[i].phaseInverted;
-        if (autoPhaseEnabled)
-            shouldInvert = (engine.detectedPositivePolarity != autoPhasePositive);
-        const float slotGain = globalGain * slots[i].volume * (shouldInvert ? -1.0f : 1.0f);
-        engine.scratchBuffer.applyGain(slotGain);
-        for (int ch = 0; ch < numChannels; ++ch)
-            mixBuffer.addFrom(ch, 0, engine.scratchBuffer, ch, 0, numSamples);
+        const int count = juce::jmin(preparedBlockSize, buffer.getNumSamples() - offset);
+        for (int ch = 0; ch < channels; ++ch)
+            mixBuffer.clear(ch, 0, count);
+
+        for (size_t i = 0; i < active.size(); ++i)
+        {
+            if (!active[i])
+                continue;
+            auto& engine = slotEngines[i];
+            auto& scratch = engine.scratchBuffer;
+            for (int ch = 0; ch < channels; ++ch)
+                scratch.copyFrom(ch, 0, buffer, ch, offset, count);
+
+            auto block = juce::dsp::AudioBlock<float>(scratch).getSubBlock(0, static_cast<size_t>(count));
+            engine.convolution.process(juce::dsp::ProcessContextReplacing<float>(block));
+            for (int start = 0; start < count; start += controlBlockSize)
+            {
+                const int size = juce::jmin(controlBlockSize, count - start);
+                auto subBlock = block.getSubBlock(static_cast<size_t>(start), static_cast<size_t>(size));
+                const juce::dsp::ProcessContextReplacing<float> context(subBlock);
+                const float low = engine.lowCut.skip(size);
+                const float high = engine.highCut.skip(size);
+                if (low > minimumLowCut)
+                {
+                    if (low != engine.lastLowCut)
+                        *engine.lowCutFilter.state = ArrayCoefficients::makeHighPass(processingRate, filterFrequency(low, processingRate));
+                    engine.lowCutFilter.process(context);
+                }
+                if (high < maximumHighCut)
+                {
+                    if (high != engine.lastHighCut)
+                        *engine.highCutFilter.state = ArrayCoefficients::makeLowPass(processingRate, filterFrequency(high, processingRate));
+                    engine.highCutFilter.process(context);
+                }
+                engine.lastLowCut = low;
+                engine.lastHighCut = high;
+                engine.delayLine.process(context);
+                const float startGain = engine.gain.getCurrentValue();
+                scratch.applyGainRamp(start, size, startGain, engine.gain.skip(size));
+            }
+
+            for (int ch = 0; ch < channels; ++ch)
+                mixBuffer.addFrom(ch, 0, scratch, ch, 0, count);
+        }
+        for (int ch = 0; ch < channels; ++ch)
+            buffer.copyFrom(ch, offset, mixBuffer, ch, 0, count);
+        offset += count;
     }
-    for (int ch = 0; ch < numChannels; ++ch)
-        buffer.copyFrom(ch, 0, mixBuffer, ch, 0, numSamples);
 }
-const juce::String GuitarImpulseLoaderAudioProcessor::getName() const
-{
-    return JucePlugin_Name;
-}
+
+const juce::String GuitarImpulseLoaderAudioProcessor::getName() const { return JucePlugin_Name; }
+
 double GuitarImpulseLoaderAudioProcessor::getTailLengthSeconds() const
 {
-    return MAX_IMPULSE_SECONDS + static_cast<double> (MAX_DELAY_SECONDS);
+    return MAX_IMPULSE_SECONDS + MAX_DELAY_MILLISECONDS / 1000.0;
 }
-void GuitarImpulseLoaderAudioProcessor::getStateInformation(juce::MemoryBlock& destData)
+
+void GuitarImpulseLoaderAudioProcessor::getStateInformation(juce::MemoryBlock& dest)
 {
-    updateState();
-    juce::MemoryOutputStream stream(destData, false);
-    state.writeToStream(stream);
+    const juce::ScopedLock lock(controlLock);
+    auto snapshot = parameters.copyState();
+    snapshot.appendChild(paths.createCopy(), nullptr);
+    juce::MemoryOutputStream stream(dest, false);
+    snapshot.writeToStream(stream);
 }
-void GuitarImpulseLoaderAudioProcessor::setStateInformation(const void* data, int sizeInBytes)
+
+void GuitarImpulseLoaderAudioProcessor::setStateInformation(const void* data, int size)
 {
-    juce::MemoryInputStream stream(data, static_cast<size_t> (sizeInBytes), false);
-    state = juce::ValueTree::readFromStream(stream);
-    if (state.isValid())
+    if (data == nullptr || size <= 0 || size > 1024 * 1024)
+        return;
+
+    juce::MemoryInputStream stream(data, static_cast<size_t>(size), false);
+    if (!validateTree(stream, 0) || !stream.isExhausted())
+        return;
+    stream.setPosition(0);
+    auto incoming = juce::ValueTree::readFromStream(stream);
+
+    const juce::ScopedLock lock(controlLock);
+    if (incoming.hasType("PluginState"))
     {
-        loadFromState();
-        updateConvolution();
-        checkAndReloadMissingFiles();
+        const bool validRoot = incoming.hasProperty("gain") || incoming.hasProperty("globalIRFolder")
+            || incoming.hasProperty("autoPhaseEnabled") || incoming.hasProperty("autoPhasePositive");
+        bool validSlot = false;
+        for (int i = 0; i < NUM_SLOTS && !validSlot; ++i)
+            validSlot = incoming.getChildWithName(slotName(i)).isValid();
+        if (validRoot || validSlot)
+            restoreState(migrateLegacyState(incoming, false));
+        return;
     }
-}
-bool GuitarImpulseLoaderAudioProcessor::loadImpulse(int slotIndex, const juce::File& file)
-{
-    if (!juce::isPositiveAndBelow(slotIndex, NUM_SLOTS))
+
+    if (!incoming.hasType(stateType) || !incoming.getChildWithName("IRPaths").isValid())
+        return;
+
+    // A partial state must not reset live parameters or leave stale adapter values.
+    const auto expected = parameters.copyState();
+    if (incoming.getNumChildren() != expected.getNumChildren() + 1)
+        return;
+    for (const auto& parameter : expected)
     {
-        DBG("loadImpulse: invalid slot " << slotIndex);
-        return false;
+        const auto id = parameter.getProperty("id");
+        const auto child = incoming.getChildWithProperty("id", id);
+        const auto value = child.getProperty("value");
+        if (!child.hasType("PARAM") || !(value.isDouble() || value.isInt() || value.isInt64())
+            || !std::isfinite(static_cast<float>(value)))
+            return;
     }
-    if (!file.existsAsFile())
+    restoreState(std::move(incoming));
+}
+
+juce::ValueTree GuitarImpulseLoaderAudioProcessor::migrateLegacyState(const juce::ValueTree& old,
+                                                                       bool isPreset)
+{
+    auto migrated = parameters.copyState();
+    auto set = [&](const juce::String& id, float value)
     {
-        DBG("loadImpulse: file not found " << file.getFullPathName());
-        return false;
-    }
-    juce::AudioFormatManager formatManager;
-    formatManager.registerBasicFormats();
-    if (auto reader = std::unique_ptr<juce::AudioFormatReader>(formatManager.createReaderFor(file)))
-    {
-        auto& slot = slots[slotIndex];
-        const auto maxByTime = static_cast<juce::int64> (reader->sampleRate * MAX_IMPULSE_SECONDS);
-        auto numSamplesToRead = static_cast<int> (juce::jmin(reader->lengthInSamples, maxByTime));
-        numSamplesToRead = juce::jlimit(1, MAX_IMPULSE_SAMPLES, numSamplesToRead);
-        slot.impulse.setSize(2, numSamplesToRead);
-        reader->read(&slot.impulse, 0, numSamplesToRead, 0, true, true);
-        slot.impulseFile = file;
-        addRecentIR(slotIndex, file);
-        updateState();
-        loadSlotConvolution(slotIndex);
-        refreshSlotEngineParams(slotIndex);
-        return true;
-    }
-    DBG("loadImpulse: failed to create reader for " << file.getFullPathName());
-    return false;
-}
-void GuitarImpulseLoaderAudioProcessor::clearImpulse(int slotIndex)
-{
-    if (!juce::isPositiveAndBelow(slotIndex, NUM_SLOTS))
-        return;
-    slots[slotIndex].reset();
-    slotEngines[slotIndex].convolution.reset();
-    updateState();
-}
-void GuitarImpulseLoaderAudioProcessor::setSlotBypassed(int i, bool v)
-{
-    if (juce::isPositiveAndBelow(i, NUM_SLOTS)) { slots[i].bypassed = v; updateState(); }
-}
-void GuitarImpulseLoaderAudioProcessor::setSlotVolume(int i, float g)
-{
-    if (juce::isPositiveAndBelow(i, NUM_SLOTS)) { slots[i].volume = g; updateState(); }
-}
-void GuitarImpulseLoaderAudioProcessor::setSlotPhaseInverted(int i, bool v)
-{
-    if (juce::isPositiveAndBelow(i, NUM_SLOTS)) { slots[i].phaseInverted = v; updateState(); }
-}
-void GuitarImpulseLoaderAudioProcessor::setSlotLowCut(int i, float hz)
-{
-    if (!juce::isPositiveAndBelow(i, NUM_SLOTS))
-        return;
-    slots[i].lowCutFreq = hz;
-    if (getSampleRate() > 0.0)
-        *slotEngines[i].lowCutFilter.state =
-            *juce::dsp::IIR::Coefficients<float>::makeHighPass(getSampleRate(), juce::jmax(20.0f, hz));
-    updateState();
-}
-void GuitarImpulseLoaderAudioProcessor::setSlotHighCut(int i, float hz)
-{
-    if (!juce::isPositiveAndBelow(i, NUM_SLOTS))
-        return;
-    slots[i].highCutFreq = hz;
-    if (getSampleRate() > 0.0)
-        *slotEngines[i].highCutFilter.state =
-            *juce::dsp::IIR::Coefficients<float>::makeLowPass(getSampleRate(), juce::jmin(20000.0f, hz));
-    updateState();
-}
-void GuitarImpulseLoaderAudioProcessor::setSlotDelay(int i, float seconds)
-{
-    if (!juce::isPositiveAndBelow(i, NUM_SLOTS))
-        return;
-    slots[i].delayTime = seconds;
-    if (getSampleRate() > 0.0)
-        slotEngines[i].delayLine.setDelay(
-            juce::jlimit(0.0f, MAX_DELAY_SECONDS, seconds) * static_cast<float> (getSampleRate()));
-    updateState();
-}
-void GuitarImpulseLoaderAudioProcessor::setGlobalGain(float g)
-{
-    globalGain = g;
-    updateState();
-}
-void GuitarImpulseLoaderAudioProcessor::setAutoPhaseEnabled(bool v)
-{
-    autoPhaseEnabled = v;
-    updateState();
-}
-void GuitarImpulseLoaderAudioProcessor::setAutoPhasePositive(bool v)
-{
-    autoPhasePositive = v;
-    updateState();
-}
-void GuitarImpulseLoaderAudioProcessor::checkAndReloadMissingFiles(std::function<void()> completionCallback)
-{
-    if (isLoading)
-        return;
-    isLoading = true;
-    missingFilesCompletionCallback = completionCallback;
-    juce::StringArray missingPaths, slotNames;
-    juce::Array<int>  missingIndices;
+        const auto& range = parameters.getParameter(id)->getNormalisableRange();
+        auto node = migrated.getChildWithProperty("id", id);
+        node.setProperty("value", range.snapToLegalValue(juce::jlimit(range.start, range.end, value)), nullptr);
+    };
+
+    set("gain", gainToDb(readNumber(old, "gain", juce::Decibels::decibelsToGain(defaultGainDb))));
+    set("autoPhase", static_cast<bool>(old.getProperty("autoPhaseEnabled", true)) ? 1.0f : 0.0f);
+    set("autoPhasePositive", static_cast<bool>(old.getProperty("autoPhasePositive", true)) ? 1.0f : 0.0f);
+
+    juce::ValueTree newPaths("IRPaths");
+    newPaths.setProperty("globalIRFolder",
+        isPreset ? paths.getProperty("globalIRFolder")
+                 : old.getProperty("globalIRFolder", paths.getProperty("globalIRFolder")), nullptr);
     for (int i = 0; i < NUM_SLOTS; ++i)
     {
-        auto& f = slots[i].impulseFile;
-        if (f.getFullPathName().isNotEmpty() && !f.existsAsFile())
+        const auto slot = readSlot(old.getChildWithName(slotName(i)));
+        auto setSlot = [&](juce::StringRef id, float value) { set(slotParameterID(i, id), value); };
+        setSlot("bypass", slot.bypassed ? 1.0f : 0.0f);
+        setSlot("volume", gainToDb(slot.volume));
+        setSlot("phase", slot.phaseInverted ? 1.0f : 0.0f);
+        setSlot("lowcut", slot.lowCutFreq);
+        setSlot("highcut", slot.highCutFreq);
+        setSlot("delay", juce::jlimit(0.0f, MAX_DELAY_MILLISECONDS, slot.delayTime * 1000.0f));
+        newPaths.setProperty(slotName(i), slot.impulseFile.getFullPathName(), nullptr);
+    }
+    migrated.appendChild(newPaths, nullptr);
+    return migrated;
+}
+
+void GuitarImpulseLoaderAudioProcessor::restoreState(juce::ValueTree incoming)
+{
+    // Hosts can restore offline without pumping the message loop. Keep the path
+    // snapshot under the control lock and attach it only to serialised APVTS copies.
+    const auto newPaths = incoming.getChildWithName("IRPaths");
+    incoming.removeChild(newPaths, nullptr);
+    std::array<juce::File, NUM_SLOTS> files;
+    std::array<Impulse, NUM_SLOTS> decoded;
+    for (size_t i = 0; i < files.size(); ++i)
+    {
+        files[i] = absoluteFile(newPaths.getProperty(slotName(static_cast<int>(i))).toString());
+        decoded[i] = readImpulse(files[i]);
+    }
+
+    updateFolder(absoluteFile(newPaths.getProperty("globalIRFolder").toString()));
+    parameters.replaceState(incoming);
+    for (size_t i = 0; i < files.size(); ++i)
+        installImpulse(static_cast<int>(i), files[i], std::move(decoded[i]));
+    soloedSlot.store(-1);
+    ++stateVersion;
+}
+
+GuitarImpulseLoaderAudioProcessor::Impulse
+GuitarImpulseLoaderAudioProcessor::readImpulse(const juce::File& file)
+{
+    if (!file.existsAsFile())
+        return {};
+
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(file));
+    if (reader == nullptr || !std::isfinite(reader->sampleRate) || reader->sampleRate <= 0.0
+        || reader->lengthInSamples <= 0 || reader->numChannels == 0)
+        return {};
+
+    const auto length = juce::jmin<double>(MAX_IMPULSE_SAMPLES,
+                                         static_cast<double>(reader->lengthInSamples),
+                                         reader->sampleRate * MAX_IMPULSE_SECONDS);
+    const int count = juce::jmax(1, static_cast<int>(length));
+    Impulse impulse { juce::AudioBuffer<float>(2, count), reader->sampleRate, true };
+    if (!reader->read(&impulse.samples, 0, count, 0, true, true))
+        return {};
+
+    float peak = 0.0f;
+    const auto* samples = impulse.samples.getReadPointer(0);
+    for (int i = 0; i < juce::jmin(count, 512); ++i)
+        if (std::abs(samples[i]) > std::abs(peak))
+            peak = samples[i];
+    impulse.positive = peak >= 0.0f;
+    return impulse;
+}
+
+void GuitarImpulseLoaderAudioProcessor::installImpulse(int i, const juce::File& file, Impulse impulse)
+{
+    const auto index = static_cast<size_t>(i);
+    paths.setProperty(slotName(i), file.getFullPathName(), nullptr);
+    impulses[index] = std::move(impulse);
+    slotEngines[index].publish(impulses[index]);
+}
+
+bool GuitarImpulseLoaderAudioProcessor::loadImpulse(int i, const juce::File& file)
+{
+    if (!juce::isPositiveAndBelow(i, NUM_SLOTS))
+        return false;
+
+    const juce::ScopedLock lock(controlLock);
+    auto impulse = readImpulse(file);
+    if (impulse.samples.getNumSamples() == 0)
+        return false;
+
+    installImpulse(i, file, std::move(impulse));
+    addRecentIR(i, file);
+    ++stateVersion;
+    return true;
+}
+
+void GuitarImpulseLoaderAudioProcessor::clearImpulse(int i)
+{
+    if (!juce::isPositiveAndBelow(i, NUM_SLOTS))
+        return;
+
+    const juce::ScopedLock lock(controlLock);
+    resetSlotParameters(i);
+    installImpulse(i, {}, {});
+    ++stateVersion;
+}
+
+SlotParams GuitarImpulseLoaderAudioProcessor::getSlot(int i) const
+{
+    if (!juce::isPositiveAndBelow(i, NUM_SLOTS))
+        return {};
+
+    const juce::ScopedLock lock(controlLock);
+    const auto& slot = slotParameters[static_cast<size_t>(i)];
+    return { absoluteFile(paths.getProperty(slotName(i)).toString()), slot.bypass->load() >= 0.5f,
+             slot.phase->load() >= 0.5f, juce::Decibels::decibelsToGain(slot.volume->load()),
+             slot.lowCut->load(), slot.highCut->load(), slot.delay->load() / 1000.0f };
+}
+
+void GuitarImpulseLoaderAudioProcessor::setParameter(const juce::String& id, float value)
+{
+    if (std::isfinite(value))
+    {
+        auto* parameter = parameters.getParameter(id);
+        parameter->setValueNotifyingHost(parameter->convertTo0to1(value));
+    }
+}
+
+void GuitarImpulseLoaderAudioProcessor::setSlotParameter(int i, juce::StringRef id, float value)
+{
+    if (juce::isPositiveAndBelow(i, NUM_SLOTS))
+        setParameter(slotParameterID(i, id), value);
+}
+
+void GuitarImpulseLoaderAudioProcessor::resetSlotParameters(int i)
+{
+    for (const auto* key : { "bypass", "volume", "phase", "lowcut", "highcut", "delay" })
+    {
+        auto* parameter = parameters.getParameter(slotParameterID(i, key));
+        parameter->setValueNotifyingHost(parameter->getDefaultValue());
+    }
+}
+
+void GuitarImpulseLoaderAudioProcessor::setSlotBypassed(int i, bool value) { setSlotParameter(i, "bypass", value ? 1.0f : 0.0f); }
+void GuitarImpulseLoaderAudioProcessor::setSlotVolume(int i, float linear) { setSlotParameter(i, "volume", gainToDb(linear)); }
+void GuitarImpulseLoaderAudioProcessor::setSlotPhaseInverted(int i, bool value) { setSlotParameter(i, "phase", value ? 1.0f : 0.0f); }
+void GuitarImpulseLoaderAudioProcessor::setSlotLowCut(int i, float hz) { setSlotParameter(i, "lowcut", hz); }
+void GuitarImpulseLoaderAudioProcessor::setSlotHighCut(int i, float hz) { setSlotParameter(i, "highcut", hz); }
+void GuitarImpulseLoaderAudioProcessor::setSlotDelay(int i, float seconds) { setSlotParameter(i, "delay", seconds * 1000.0f); }
+void GuitarImpulseLoaderAudioProcessor::setGlobalGain(float linear) { setParameter("gain", gainToDb(linear)); }
+void GuitarImpulseLoaderAudioProcessor::setAutoPhaseEnabled(bool value) { setParameter("autoPhase", value ? 1.0f : 0.0f); }
+void GuitarImpulseLoaderAudioProcessor::setAutoPhasePositive(bool value) { setParameter("autoPhasePositive", value ? 1.0f : 0.0f); }
+float GuitarImpulseLoaderAudioProcessor::getGlobalGain() const noexcept { return juce::Decibels::decibelsToGain(globalGain->load()); }
+
+float GuitarImpulseLoaderAudioProcessor::signedGain(int i, bool positive, float global, bool automatic,
+                                                    bool targetPositive) const
+{
+    const auto& slot = slotParameters[static_cast<size_t>(i)];
+    const bool invert = automatic ? positive != targetPositive : slot.phase->load() >= 0.5f;
+    return global * juce::Decibels::decibelsToGain(slot.volume->load()) * (invert ? -1.0f : 1.0f);
+}
+
+void GuitarImpulseLoaderAudioProcessor::soloSlot(int i)
+{
+    if (juce::isPositiveAndBelow(i, NUM_SLOTS))
+    {
+        const juce::ScopedLock lock(controlLock);
+        soloedSlot.store(getSoloedSlot() == i ? -1 : i);
+        ++stateVersion;
+    }
+}
+
+void GuitarImpulseLoaderAudioProcessor::clearSolo()
+{
+    const juce::ScopedLock lock(controlLock);
+    if (soloedSlot.exchange(-1) != -1)
+        ++stateVersion;
+}
+
+GuitarImpulseLoaderAudioProcessor::MissingFiles GuitarImpulseLoaderAudioProcessor::getMissingFiles() const
+{
+    const juce::ScopedLock lock(controlLock);
+    MissingFiles missing;
+    for (size_t i = 0; i < missing.size(); ++i)
+    {
+        const auto file = absoluteFile(paths.getProperty(slotName(static_cast<int>(i))).toString());
+        if (file != juce::File() && impulses[i].samples.getNumSamples() == 0)
+            missing[i] = file;
+    }
+    return missing;
+}
+
+bool GuitarImpulseLoaderAudioProcessor::locateMissingFile(int i, const juce::File& original,
+                                                          const juce::File& replacement)
+{
+    const juce::ScopedLock lock(controlLock);
+    return juce::isPositiveAndBelow(i, NUM_SLOTS) && original != juce::File()
+        && getMissingFiles()[static_cast<size_t>(i)] == original && loadImpulse(i, replacement);
+}
+
+void GuitarImpulseLoaderAudioProcessor::skipMissingFiles(const MissingFiles& requested)
+{
+    const juce::ScopedLock lock(controlLock);
+    const auto missing = getMissingFiles();
+    for (size_t i = 0; i < missing.size(); ++i)
+    {
+        if (missing[i] != juce::File() && missing[i] == requested[i])
         {
-            missingPaths.add(f.getFullPathName());
-            slotNames.add("Slot " + juce::String(i + 1));
-            missingIndices.add(i);
+            paths.removeProperty(slotName(static_cast<int>(i)), nullptr);
+            ++stateVersion;
         }
     }
-    if (missingPaths.isEmpty())
-    {
-        isLoading = false;
-        if (completionCallback)
-            completionCallback();
-        return;
-    }
-    showMissingFilesDialog(missingPaths, slotNames, missingIndices, completionCallback);
 }
-void GuitarImpulseLoaderAudioProcessor::showMissingFilesDialog(const juce::StringArray& missingFiles,
-    const juce::StringArray& slotNames,
-    const juce::Array<int>& slotIndices,
-    std::function<void()>    )
+
+void GuitarImpulseLoaderAudioProcessor::updateFolder(const juce::File& directory)
 {
-    auto* window = new MissingFilesWindow(missingFiles, slotNames, slotIndices);
-    window->onLocateNext = [this](int slotIndex, const juce::File& newFile)
-        {
-            if (juce::isPositiveAndBelow(slotIndex, NUM_SLOTS))
-                loadImpulse(slotIndex, newFile);
-        };
-    window->onSkipAll = [this]
-        {
-            for (int i = 0; i < NUM_SLOTS; ++i)
-            {
-                if (slots[i].impulseFile.getFullPathName().isNotEmpty() &&
-                    !slots[i].impulseFile.existsAsFile())
-                {
-                    slots[i].impulseFile = juce::File();
-                    slots[i].impulse.setSize(0, 0);
-                    slotEngines[i].convolution.reset();
-                }
-            }
-            updateState();
-            isLoading = false;
-            if (missingFilesCompletionCallback)
-                missingFilesCompletionCallback();
-        };
-    juce::DialogWindow::LaunchOptions options;
-    options.content.setOwned(window);
-    options.dialogTitle = "Missing Impulse Response Files";
-    options.componentToCentreAround = nullptr;
-    options.escapeKeyTriggersCloseButton = true;
-    options.useNativeTitleBar = false;
-    options.resizable = false;
-    options.dialogBackgroundColour = juce::Colour(0xff323e44);
-    window->setSize(600, 500);
-    options.launchAsync();
+    paths.setProperty("globalIRFolder", directory.getFullPathName(), nullptr);
+    folderFiles.clear();
+    if (directory.isDirectory())
+    {
+        for (const auto& entry : juce::RangedDirectoryIterator(directory, false, audioExtensions, juce::File::findFiles))
+            folderFiles.add(entry.getFile());
+        folderFiles.sort();
+    }
 }
+
 void GuitarImpulseLoaderAudioProcessor::setGlobalIRFolder(const juce::File& directory)
 {
     if (!directory.isDirectory())
         return;
-    {
-        const juce::ScopedLock lock(globalIRMutex);
-        globalIRFolder = directory;
-    }
-    updateState();
-    globalIRListeners.call([](juce::ChangeListener& l) { l.changeListenerCallback(nullptr); });
-    if (prefs)
-        prefs->setValue("globalIRFolder", directory.getFullPathName());
+
+    const juce::ScopedLock lock(controlLock);
+    updateFolder(directory);
+    prefs->properties.getUserSettings()->setValue("globalIRFolder", directory.getFullPathName());
+    ++stateVersion;
 }
+
 juce::File GuitarImpulseLoaderAudioProcessor::getGlobalIRFolder() const
 {
-    const juce::ScopedLock lock(globalIRMutex);
-    return globalIRFolder;
+    const juce::ScopedLock lock(controlLock);
+    return absoluteFile(paths.getProperty("globalIRFolder").toString());
 }
-void GuitarImpulseLoaderAudioProcessor::setLastBrowsedDirectory(const juce::File& dir)
-{
-    if (!dir.isDirectory())
-        return;
-    lastBrowsedDirectory = dir;
-    if (prefs)
-        prefs->setValue("lastBrowsedDirectory", dir.getFullPathName());
-}
-juce::File GuitarImpulseLoaderAudioProcessor::getLastBrowsedDirectory() const
-{
-    if (lastBrowsedDirectory.isDirectory())
-        return lastBrowsedDirectory;
-    if (prefs)
-    {
-        const auto stored = prefs->getValue("lastBrowsedDirectory");
-        if (stored.isNotEmpty())
-        {
-            juce::File f(stored);
-            if (f.isDirectory())
-                return f;
-        }
-    }
-    const auto globalIR = getGlobalIRFolder();
-    if (globalIR.isDirectory())
-        return globalIR;
-    return juce::File::getSpecialLocation(juce::File::userDocumentsDirectory);
-}
+
 juce::Array<juce::File> GuitarImpulseLoaderAudioProcessor::getIRFilesInGlobalFolder() const
 {
-    const juce::ScopedLock lock(globalIRMutex);
+    const juce::ScopedLock lock(controlLock);
+    return folderFiles;
+}
+
+void GuitarImpulseLoaderAudioProcessor::setLastBrowsedDirectory(const juce::File& directory)
+{
+    if (directory.isDirectory())
+        prefs->properties.getUserSettings()->setValue("lastBrowsedDirectory", directory.getFullPathName());
+}
+
+juce::File GuitarImpulseLoaderAudioProcessor::getLastBrowsedDirectory() const
+{
+    const auto last = absoluteFile(prefs->properties.getUserSettings()->getValue("lastBrowsedDirectory"));
+    if (last.isDirectory())
+        return last;
+    const auto folder = getGlobalIRFolder();
+    return folder.isDirectory() ? folder : juce::File::getSpecialLocation(juce::File::userDocumentsDirectory);
+}
+
+void GuitarImpulseLoaderAudioProcessor::addRecentIR(int i, const juce::File& file)
+{
+    auto& settings = *prefs->properties.getUserSettings();
+    const juce::ScopedLock lock(settings.getLock());
+    auto recent = getRecentIRs(i);
+    recent.removeAllInstancesOf(file);
+    recent.insert(0, file);
+    const auto prefix = recentPrefix(i);
+    for (int j = 0; j < maxRecent; ++j)
+    {
+        const auto key = prefix + juce::String(j);
+        if (j < recent.size())
+            settings.setValue(key, juce::URL(recent[j]).toString(false));
+        else
+            settings.removeValue(key);
+    }
+}
+
+juce::Array<juce::File> GuitarImpulseLoaderAudioProcessor::getRecentIRs(int i) const
+{
     juce::Array<juce::File> files;
-    if (!globalIRFolder.isDirectory())
+    if (!juce::isPositiveAndBelow(i, NUM_SLOTS))
         return files;
-    juce::RangedDirectoryIterator iter(globalIRFolder, false,
-        "*.wav;*.aif;*.aiff;*.flac;*.mp3",
-        juce::File::findFiles);
-    for (auto& entry : iter)
-        files.add(entry.getFile());
-    files.sort();
+
+    auto& settings = *prefs->properties.getUserSettings();
+    const juce::ScopedLock lock(settings.getLock());
+    const auto prefix = recentPrefix(i);
+    for (int j = 0; j < maxRecent; ++j)
+    {
+        const auto value = settings.getValue(prefix + juce::String(j));
+        const juce::URL url(value);
+        const auto file = url.isLocalFile() ? url.getLocalFile() : absoluteFile(value);
+        if (file != juce::File())
+            files.add(file);
+    }
     return files;
 }
-void GuitarImpulseLoaderAudioProcessor::addGlobalIRFolderListener(juce::ChangeListener* l)
-{
-    if (l) globalIRListeners.add(l);
-}
-void GuitarImpulseLoaderAudioProcessor::removeGlobalIRFolderListener(juce::ChangeListener* l)
-{
-    if (l) globalIRListeners.remove(l);
-}
-void GuitarImpulseLoaderAudioProcessor::loadSlotConvolution(int i)
-{
-    if (getSampleRate() <= 0.0 || !slots[i].hasImpulse())
-        return;
-    auto& engine = slotEngines[i];
-    juce::AudioBuffer<float> irCopy;
-    irCopy.makeCopyOf(slots[i].impulse);
-    engine.detectedPositivePolarity = detectImpulsePolarity(irCopy);
-    engine.convolution.loadImpulseResponse(std::move(irCopy),
-        getSampleRate(),
-        juce::dsp::Convolution::Stereo::yes,
-        juce::dsp::Convolution::Trim::no,
-        juce::dsp::Convolution::Normalise::no);
-}
-void GuitarImpulseLoaderAudioProcessor::refreshSlotEngineParams(int i)
-{
-    if (getSampleRate() <= 0.0)
-        return;
-    auto& engine = slotEngines[i];
-    auto& p = slots[i];
-    *engine.lowCutFilter.state =
-        *juce::dsp::IIR::Coefficients<float>::makeHighPass(getSampleRate(), juce::jmax(20.0f, p.lowCutFreq));
-    *engine.highCutFilter.state =
-        *juce::dsp::IIR::Coefficients<float>::makeLowPass(getSampleRate(), juce::jmin(20000.0f, p.highCutFreq));
-    engine.delayLine.setDelay(
-        juce::jlimit(0.0f, MAX_DELAY_SECONDS, p.delayTime) * static_cast<float> (getSampleRate()));
-}
-void GuitarImpulseLoaderAudioProcessor::updateConvolution()
-{
-    for (int i = 0; i < NUM_SLOTS; ++i)
-    {
-        loadSlotConvolution(i);
-        refreshSlotEngineParams(i);
-    }
-}
-void GuitarImpulseLoaderAudioProcessor::applySlotProcessing(juce::AudioBuffer<float>& buffer,
-    double sampleRate,
-    const SlotParams& params) const
-{
-    if (params.delayTime > 0.0f)
-    {
-        const float clamped = juce::jlimit(0.0f, MAX_DELAY_SECONDS, params.delayTime);
-        const int   delaySamples = static_cast<int> (clamped * sampleRate);
-        if (delaySamples > 0)
-        {
-            juce::AudioBuffer<float> delayed(buffer.getNumChannels(),
-                buffer.getNumSamples() + delaySamples);
-            delayed.clear();
-            for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
-                delayed.copyFrom(ch, delaySamples, buffer, ch, 0, buffer.getNumSamples());
-            buffer = std::move(delayed);
-        }
-    }
-    const bool needsHP = params.lowCutFreq > 20.0f;
-    const bool needsLP = params.highCutFreq < 20000.0f;
-    if (!needsHP && !needsLP)
-        return;
-    juce::dsp::ProcessSpec spec;
-    spec.sampleRate = sampleRate;
-    spec.numChannels = static_cast<juce::uint32>(buffer.getNumChannels());
-    spec.maximumBlockSize = static_cast<juce::uint32>(buffer.getNumSamples());
-    if (needsHP)
-    {
-        juce::dsp::ProcessorDuplicator<juce::dsp::IIR::Filter<float>,
-            juce::dsp::IIR::Coefficients<float>> hp;
-        hp.state = juce::dsp::IIR::Coefficients<float>::makeHighPass(sampleRate, params.lowCutFreq);
-        hp.prepare(spec);
-        juce::dsp::AudioBlock<float>              block(buffer);
-        juce::dsp::ProcessContextReplacing<float> ctx(block);
-        hp.process(ctx);
-    }
-    if (needsLP)
-    {
-        juce::dsp::ProcessorDuplicator<juce::dsp::IIR::Filter<float>,
-            juce::dsp::IIR::Coefficients<float>> lp;
-        lp.state = juce::dsp::IIR::Coefficients<float>::makeLowPass(sampleRate, params.highCutFreq);
-        lp.prepare(spec);
-        juce::dsp::AudioBlock<float>              block(buffer);
-        juce::dsp::ProcessContextReplacing<float> ctx(block);
-        lp.process(ctx);
-    }
-}
-bool GuitarImpulseLoaderAudioProcessor::detectImpulsePolarity(const juce::AudioBuffer<float>& buffer) const
-{
-    const int n = juce::jmin(512, buffer.getNumSamples());
-    if (n == 0) return true;
-    float peak = 0.0f;
-    int   peakIdx = 0;
-    for (int i = 0; i < n; ++i)
-    {
-        const float abs = std::abs(buffer.getSample(0, i));
-        if (abs > peak) { peak = abs; peakIdx = i; }
-    }
-    return buffer.getSample(0, peakIdx) > 0.0f;
-}
-juce::AudioBuffer<float> GuitarImpulseLoaderAudioProcessor::buildProcessedSummedImpulse() const
-{
-    bool anyActive = false;
-    for (auto& s : slots)
-        if (s.isActive()) { anyActive = true; break; }
-    if (!anyActive || getSampleRate() <= 0.0)
-        return {};
-    int maxLength = 0;
-    for (auto& s : slots)
-        if (s.isActive())
-            maxLength = juce::jmax(maxLength, s.impulse.getNumSamples());
-    if (maxLength <= 0)
-        return {};
-    juce::AudioBuffer<float> summed(2, maxLength);
-    summed.clear();
-    for (int i = 0; i < NUM_SLOTS; ++i)
-    {
-        if (!slots[i].isActive())
-            continue;
-        juce::AudioBuffer<float> processed;
-        processed.makeCopyOf(slots[i].impulse);
-        applySlotProcessing(processed, getSampleRate(), slots[i]);
-        bool shouldInvert = slots[i].phaseInverted;
-        if (autoPhaseEnabled)
-            shouldInvert = (slotEngines[i].detectedPositivePolarity != autoPhasePositive);
-        if (shouldInvert)
-            processed.applyGain(-1.0f);
-        const float slotGain = globalGain * slots[i].volume;
-        const int   copyLen = juce::jmin(processed.getNumSamples(), summed.getNumSamples());
-        for (int ch = 0; ch < juce::jmin(2, processed.getNumChannels()); ++ch)
-            summed.addFrom(ch, 0, processed, ch, 0, copyLen, slotGain);
-    }
-    return summed;
-}
-void GuitarImpulseLoaderAudioProcessor::updateState()
-{
-    state.removeAllChildren(nullptr);
-    state.removeAllProperties(nullptr);
-    for (int i = 0; i < NUM_SLOTS; ++i)
-    {
-        auto s = state.getOrCreateChildWithName("Slot" + juce::String(i), nullptr);
-        s.setProperty("filePath", slots[i].impulseFile.getFullPathName(), nullptr);
-        s.setProperty("bypassed", slots[i].bypassed, nullptr);
-        s.setProperty("volume", slots[i].volume, nullptr);
-        s.setProperty("phaseInverted", slots[i].phaseInverted, nullptr);
-        s.setProperty("lowCutFreq", slots[i].lowCutFreq, nullptr);
-        s.setProperty("highCutFreq", slots[i].highCutFreq, nullptr);
-        s.setProperty("delayTime", slots[i].delayTime, nullptr);
-    }
-    state.setProperty("gain", globalGain, nullptr);
-    state.setProperty("autoPhaseEnabled", autoPhaseEnabled, nullptr);
-    state.setProperty("autoPhasePositive", autoPhasePositive, nullptr);
-    {
-        const juce::ScopedLock lock(globalIRMutex);
-        if (globalIRFolder.exists())
-            state.setProperty("globalIRFolder", globalIRFolder.getFullPathName(), nullptr);
-    }
-}
-void GuitarImpulseLoaderAudioProcessor::loadFromState()
-{
-    globalGain = state.getProperty("gain", juce::Decibels::decibelsToGain(-13.0f));
-    autoPhaseEnabled = state.getProperty("autoPhaseEnabled", true);
-    autoPhasePositive = state.getProperty("autoPhasePositive", true);
-    {
-        const juce::String folder = state.getProperty("globalIRFolder").toString();
-        if (folder.isNotEmpty())
-        {
-            const juce::ScopedLock lock(globalIRMutex);
-            globalIRFolder = juce::File(folder);
-        }
-    }
-    for (int i = 0; i < NUM_SLOTS; ++i)
-    {
-        auto s = state.getChildWithName("Slot" + juce::String(i));
-        if (s.isValid())
-        {
-            slots[i].impulseFile = juce::File(s.getProperty("filePath").toString());
-            slots[i].bypassed = s.getProperty("bypassed", false);
-            slots[i].volume = s.getProperty("volume", 1.0f);
-            slots[i].phaseInverted = s.getProperty("phaseInverted", false);
-            slots[i].lowCutFreq = s.getProperty("lowCutFreq", 20.0f);
-            slots[i].highCutFreq = s.getProperty("highCutFreq", 20000.0f);
-            slots[i].delayTime = s.getProperty("delayTime", 0.0f);
-        }
-    }
-    loadAvailableImpulses();
-}
-void GuitarImpulseLoaderAudioProcessor::loadAvailableImpulses()
-{
-    juce::AudioFormatManager formatManager;
-    formatManager.registerBasicFormats();
-    for (int i = 0; i < NUM_SLOTS; ++i)
-    {
-        if (!slots[i].impulseFile.existsAsFile())
-            continue;
-        if (auto reader = std::unique_ptr<juce::AudioFormatReader>(
-            formatManager.createReaderFor(slots[i].impulseFile)))
-        {
-            const auto maxByTime = static_cast<juce::int64> (reader->sampleRate * MAX_IMPULSE_SECONDS);
-            auto numSamplesToRead = static_cast<int>(juce::jmin(reader->lengthInSamples, maxByTime));
-            numSamplesToRead = juce::jlimit(1, MAX_IMPULSE_SAMPLES, numSamplesToRead);
-            slots[i].impulse.setSize(2, numSamplesToRead);
-            reader->read(&slots[i].impulse, 0, numSamplesToRead, 0, true, true);
-            loadSlotConvolution(i);
-        }
-    }
-}
-juce::File GuitarImpulseLoaderAudioProcessor::getPreferencesFile()
-{
-    auto dir = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
-        .getChildFile(JucePlugin_Manufacturer)
-        .getChildFile(JucePlugin_Name);
-    dir.createDirectory();
-    return dir.getChildFile("Preferences.settings");
-}
-void GuitarImpulseLoaderAudioProcessor::soloSlot(int i)
-{
-    if (!juce::isPositiveAndBelow(i, NUM_SLOTS))
-        return;
-    if (soloedSlot == i)
-    {
-        soloedSlot = -1;
-        for (int s = 0; s < NUM_SLOTS; ++s)
-            slots[s].bypassed = slots[s].bypassedBeforeSolo;
-    }
-    else
-    {
-        for (int s = 0; s < NUM_SLOTS; ++s)
-        {
-            slots[s].bypassedBeforeSolo = slots[s].bypassed;
-            slots[s].bypassed = (s != i);
-        }
-        soloedSlot = i;
-    }
-    updateState();
-}
-void GuitarImpulseLoaderAudioProcessor::clearSolo()
-{
-    if (soloedSlot == -1) return;
-    soloedSlot = -1;
-    for (int s = 0; s < NUM_SLOTS; ++s)
-        slots[s].bypassed = slots[s].bypassedBeforeSolo;
-    updateState();
-}
-void GuitarImpulseLoaderAudioProcessor::addRecentIR(int slotIndex, const juce::File& file)
-{
-    if (!juce::isPositiveAndBelow(slotIndex, NUM_SLOTS) || !file.existsAsFile())
-        return;
-    if (!prefs) return;
-    const juce::String prefix = "recentIR_" + juce::String(slotIndex) + "_";
-    const int maxRecent = 10;
-    juce::Array<juce::File> current = getRecentIRs(slotIndex);
-    current.removeAllInstancesOf(file);
-    current.insert(0, file);
-    while (current.size() > maxRecent)
-        current.removeLast();
-    for (int i = 0; i < maxRecent; ++i)
-        prefs->removeValue(prefix + juce::String(i));
-    for (int i = 0; i < current.size(); ++i)
-    {
-        prefs->setValue(prefix + juce::String(i),
-            juce::URL(current[i]).toString(false));
-    }
-    prefs->saveIfNeeded();
-}
-juce::Array<juce::File> GuitarImpulseLoaderAudioProcessor::getRecentIRs(int slotIndex) const
-{
-    juce::Array<juce::File> result;
-    if (!juce::isPositiveAndBelow(slotIndex, NUM_SLOTS) || !prefs)
-        return result;
-    const juce::String prefix = "recentIR_" + juce::String(slotIndex) + "_";
-    const int maxRecent = 10;
-    for (int i = 0; i < maxRecent; ++i)
-    {
-        const juce::String val = prefs->getValue(prefix + juce::String(i));
-        if (val.isEmpty())
-            break;
-        juce::File f;
-        if (val.startsWith("file:"))
-            f = juce::URL(val).getLocalFile();
-        else
-            f = juce::File(val);
-        if (f != juce::File{})
-            result.add(f);
-    }
-    return result;
-}
+
 juce::File GuitarImpulseLoaderAudioProcessor::getDefaultPresetsFolder()
 {
     auto folder = juce::File::getSpecialLocation(juce::File::userDocumentsDirectory)
-        .getChildFile(JucePlugin_Manufacturer)
-        .getChildFile(JucePlugin_Name)
-        .getChildFile("Presets");
+        .getChildFile(JucePlugin_Manufacturer).getChildFile(JucePlugin_Name).getChildFile("Presets");
     folder.createDirectory();
     return folder;
 }
+
 bool GuitarImpulseLoaderAudioProcessor::savePreset(const juce::File& file) const
 {
+    const juce::ScopedLock lock(controlLock);
     juce::ValueTree preset("Preset");
-    preset.setProperty("version", 1, nullptr);
-    preset.setProperty("gain", globalGain, nullptr);
-    preset.setProperty("autoPhaseEnabled", autoPhaseEnabled, nullptr);
-    preset.setProperty("autoPhasePositive", autoPhasePositive, nullptr);
+    preset.setProperty("version", 2, nullptr);
+    preset.setProperty("gain", getGlobalGain(), nullptr);
+    preset.setProperty("autoPhaseEnabled", getAutoPhaseEnabled(), nullptr);
+    preset.setProperty("autoPhasePositive", getAutoPhasePositive(), nullptr);
     for (int i = 0; i < NUM_SLOTS; ++i)
-    {
-        auto s = preset.getOrCreateChildWithName("Slot" + juce::String(i), nullptr);
-        s.setProperty("filePath", slots[i].impulseFile.getFullPathName(), nullptr);
-        s.setProperty("bypassed", slots[i].bypassed, nullptr);
-        s.setProperty("volume", slots[i].volume, nullptr);
-        s.setProperty("phaseInverted", slots[i].phaseInverted, nullptr);
-        s.setProperty("lowCutFreq", slots[i].lowCutFreq, nullptr);
-        s.setProperty("highCutFreq", slots[i].highCutFreq, nullptr);
-        s.setProperty("delayTime", slots[i].delayTime, nullptr);
-    }
-    if (auto xml = preset.createXml())
-        return xml->writeTo(file, juce::XmlElement::TextFormat());
-    return false;
+        preset.appendChild(writeSlot(i, getSlot(i)), nullptr);
+    return preset.createXml()->writeTo(file);
 }
+
 bool GuitarImpulseLoaderAudioProcessor::loadPreset(const juce::File& file)
 {
-    if (!file.existsAsFile())
+    const auto xml = juce::XmlDocument::parse(file);
+    if (xml == nullptr || !xml->hasTagName("Preset"))
         return false;
-    auto xml = juce::XmlDocument::parse(file);
-    if (xml == nullptr || xml->getTagName() != "Preset")
+    const int version = xml->getIntAttribute("version", 1);
+    if (version != 1 && version != 2)
         return false;
-    auto preset = juce::ValueTree::fromXml(*xml);
-    if (!preset.isValid())
-        return false;
-    globalGain = preset.getProperty("gain", juce::Decibels::decibelsToGain(-13.0f));
-    autoPhaseEnabled = preset.getProperty("autoPhaseEnabled", true);
-    autoPhasePositive = preset.getProperty("autoPhasePositive", true);
-    for (int i = 0; i < NUM_SLOTS; ++i)
-    {
-        auto s = preset.getChildWithName("Slot" + juce::String(i));
-        if (s.isValid())
-        {
-            slots[i].impulseFile = juce::File(s.getProperty("filePath").toString());
-            slots[i].bypassed = s.getProperty("bypassed", false);
-            slots[i].volume = s.getProperty("volume", 1.0f);
-            slots[i].phaseInverted = s.getProperty("phaseInverted", false);
-            slots[i].lowCutFreq = s.getProperty("lowCutFreq", 20.0f);
-            slots[i].highCutFreq = s.getProperty("highCutFreq", 20000.0f);
-            slots[i].delayTime = s.getProperty("delayTime", 0.0f);
-        }
-        else
-        {
-            slots[i].reset();
-        }
-    }
-    loadAvailableImpulses();
-    updateConvolution();
-    updateState();
-    checkAndReloadMissingFiles();
+
+    const juce::ScopedLock lock(controlLock);
+    restoreState(migrateLegacyState(juce::ValueTree::fromXml(*xml), true));
     return true;
 }
+
+juce::AudioBuffer<float> GuitarImpulseLoaderAudioProcessor::buildProcessedSummedImpulse(double rate) const
+{
+    const juce::ScopedLock lock(controlLock);
+    juce::ScopedNoDenormals noDenormals;
+    const int solo = getSoloedSlot();
+    const float global = getGlobalGain();
+    const bool automatic = getAutoPhaseEnabled();
+    const bool targetPositive = getAutoPhasePositive();
+    std::array<juce::AudioBuffer<float>, NUM_SLOTS> processed;
+    int maxLength = 0;
+    for (int i = 0; i < NUM_SLOTS; ++i)
+    {
+        const auto index = static_cast<size_t>(i);
+        const auto& impulse = impulses[index];
+        const auto slot = getSlot(i);
+        if (impulse.samples.getNumSamples() == 0 || (solo >= 0 ? i != solo : slot.bypassed))
+            continue;
+
+        const double ratio = impulse.sampleRate / rate;
+        const int length = juce::jmax(1, juce::roundToInt(impulse.samples.getNumSamples() / ratio));
+        const float delay = delayInSamples(slotParameters[index].delay->load(), rate);
+        const bool lowCut = slot.lowCutFreq > minimumLowCut;
+        const bool highCut = slot.highCutFreq < maximumHighCut;
+        const int tail = lowCut || highCut ? static_cast<int>(std::ceil(rate * 0.1)) : 0;
+        const int count = length + static_cast<int>(std::ceil(delay)) + tail;
+        auto& output = processed[index];
+        const int channels = impulse.samples.getNumChannels();
+        output.setSize(channels, count);
+        output.clear();
+
+        for (int ch = 0; ch < channels; ++ch)
+        {
+            if (ratio == 1.0)
+                output.copyFrom(ch, 0, impulse.samples, ch, 0, length);
+            else
+            {
+                juce::WindowedSincInterpolator interpolator;
+                const int latency = juce::roundToInt(interpolator.getBaseLatency() / ratio);
+                std::vector<float> resampled(static_cast<size_t>(length + latency));
+                interpolator.process(ratio, impulse.samples.getReadPointer(ch), resampled.data(),
+                                     length + latency, impulse.samples.getNumSamples(), 0);
+                output.copyFrom(ch, 0, resampled.data() + latency, length);
+                output.applyGain(ch, 0, length, static_cast<float>(ratio));
+            }
+        }
+
+        const juce::dsp::ProcessSpec spec { rate, static_cast<juce::uint32>(count),
+                                                 static_cast<juce::uint32>(channels) };
+        juce::dsp::AudioBlock<float> block(output);
+        const juce::dsp::ProcessContextReplacing<float> context(block);
+        if (lowCut)
+        {
+            Filter filter;
+            *filter.state = ArrayCoefficients::makeHighPass(rate, filterFrequency(slot.lowCutFreq, rate));
+            filter.prepare(spec);
+            filter.process(context);
+        }
+        if (highCut)
+        {
+            Filter filter;
+            *filter.state = ArrayCoefficients::makeLowPass(rate, filterFrequency(slot.highCutFreq, rate));
+            filter.prepare(spec);
+            filter.process(context);
+        }
+        if (delay > 0.0f)
+        {
+            juce::dsp::DelayLine<float> delayLine(static_cast<int>(std::ceil(delay)));
+            delayLine.prepare(spec);
+            delayLine.setDelay(delay);
+            delayLine.process(context);
+        }
+
+        output.applyGain(signedGain(i, impulse.positive, global, automatic, targetPositive));
+        maxLength = juce::jmax(maxLength, count);
+    }
+
+    if (maxLength == 0)
+        return {};
+
+    juce::AudioBuffer<float> sum(2, maxLength);
+    sum.clear();
+    for (const auto& output : processed)
+        for (int ch = 0; ch < output.getNumChannels(); ++ch)
+            sum.addFrom(ch, 0, output, ch, 0, output.getNumSamples());
+    return sum;
+}
+
+bool GuitarImpulseLoaderAudioProcessor::writeImpulse(const juce::File& destination,
+                                                       const juce::AudioBuffer<float>& samples,
+                                                       double rate)
+{
+    if (samples.getNumSamples() == 0)
+        return false;
+
+    const juce::TemporaryFile temporary(destination);
+    std::unique_ptr<juce::OutputStream> stream = temporary.getFile().createOutputStream();
+    juce::WavAudioFormat format;
+    auto writer = format.createWriterFor(stream, juce::AudioFormatWriterOptions()
+                                             .withSampleRate(rate)
+                                             .withNumChannels(samples.getNumChannels())
+                                             .withBitsPerSample(32));
+    if (writer == nullptr || !writer->writeFromAudioSampleBuffer(samples, 0, samples.getNumSamples()))
+        return false;
+    writer.reset();
+    return temporary.overwriteTargetFileWithTemporary();
+}
+
+bool GuitarImpulseLoaderAudioProcessor::exportSummedImpulse(const juce::File& file) const
+{
+    const auto preparedRate = exportRate.load();
+    const double rate = preparedRate > 0.0 ? preparedRate : 44100.0;
+    return writeImpulse(file, buildProcessedSummedImpulse(rate), rate);
+}
+
 void GuitarImpulseLoaderAudioProcessor::exportSummedImpulse()
 {
-    auto snapshot = buildProcessedSummedImpulse();
+    const auto preparedRate = exportRate.load();
+    const double rate = preparedRate > 0.0 ? preparedRate : 44100.0;
+    auto snapshot = buildProcessedSummedImpulse(rate);
     if (snapshot.getNumSamples() == 0)
     {
-        juce::AlertWindow::showMessageBoxAsync(
-            juce::MessageBoxIconType::WarningIcon,
-            "Export",
-            "No impulse response to export.\nLoad at least one IR file first.");
+        juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
+            "Export", "No impulse response to export.\nLoad at least one IR file first.");
         return;
     }
+
     exportFileChooser = std::make_unique<juce::FileChooser>(
         "Export summed impulse response as WAV",
-        juce::File::getSpecialLocation(juce::File::userDesktopDirectory)
-            .getChildFile("summed_ir.wav"),
+        juce::File::getSpecialLocation(juce::File::userDesktopDirectory).getChildFile("summed_ir.wav"),
         "*.wav", true);
-    const double sr = getSampleRate() > 0.0 ? getSampleRate() : 44100.0;
-    exportFileChooser->launchAsync(
-        juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles,
-        [this, snapshot = std::move(snapshot), sr](const juce::FileChooser& fc) mutable
+    exportFileChooser->launchAsync(juce::FileBrowserComponent::saveMode
+                                  | juce::FileBrowserComponent::canSelectFiles
+                                  | juce::FileBrowserComponent::warnAboutOverwriting,
+        [snapshot = std::move(snapshot), rate](const juce::FileChooser& chooser)
         {
-            auto dest = fc.getResult();
-            if (dest.getFullPathName().isEmpty()) { exportFileChooser.reset(); return; }
-            if (!dest.hasFileExtension("wav")) dest = dest.withFileExtension("wav");
-            dest.deleteFile();
-            juce::WavAudioFormat wavFormat;
-            auto stream = std::unique_ptr<juce::FileOutputStream>(dest.createOutputStream());
-            if (!stream) { exportFileChooser.reset(); return; }
-            auto writer = std::unique_ptr<juce::AudioFormatWriter>(
-                wavFormat.createWriterFor(stream.get(), sr,
-                    snapshot.getNumChannels(), 32, {}, 0));
-            if (!writer) { exportFileChooser.reset(); return; }
-            stream.release();
-            writer->writeFromAudioSampleBuffer(snapshot, 0, snapshot.getNumSamples());
-            writer.reset();
-            juce::AlertWindow::showMessageBoxAsync(
-                juce::MessageBoxIconType::InfoIcon,
-                "Export complete",
-                "Saved to:\n" + dest.getFullPathName());
-            exportFileChooser.reset();
+            const auto target = chooser.getResult();
+            if (target == juce::File())
+                return;
+            const auto file = target.hasFileExtension("wav") ? target : target.withFileExtension("wav");
+            if (writeImpulse(file, snapshot, rate))
+                juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon,
+                    "Export complete", "Saved to:\n" + file.getFullPathName());
+            else
+                juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
+                    "Export failed", "Could not write:\n" + file.getFullPathName());
         });
 }
+
 juce::AudioProcessorEditor* GuitarImpulseLoaderAudioProcessor::createEditor()
 {
     return new GuitarImpulseLoaderAudioProcessorEditor(*this);
 }
+
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
 {
     return new GuitarImpulseLoaderAudioProcessor();

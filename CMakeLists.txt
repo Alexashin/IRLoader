@@ -12,6 +12,14 @@ set(IRLOADER_JUCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../AudioPlugins_Workspace/lib
 option(IRLOADER_BUILD_TESTS "Собирать тесты (ctest)" ON)
 option(IRLOADER_ASAN "AddressSanitizer (только MSVC, Debug)" OFF)
 
+if(IRLOADER_ASAN AND MSVC)
+    # Проверки /RTC несовместимы с MSVC AddressSanitizer.
+    foreach(language C CXX)
+        string(REGEX REPLACE "[/-]RTC[1csu]+" "" CMAKE_${language}_FLAGS_DEBUG
+            "${CMAKE_${language}_FLAGS_DEBUG}")
+    endforeach()
+endif()
+
 if(NOT EXISTS "${IRLOADER_JUCE_DIR}/CMakeLists.txt")
     message(FATAL_ERROR "JUCE не найден: ${IRLOADER_JUCE_DIR}. Задайте -DIRLOADER_JUCE_DIR=<путь>")
 endif()
@@ -22,6 +30,7 @@ juce_add_plugin(IRLoader
     COMPANY_NAME            "studio600"
     PLUGIN_MANUFACTURER_CODE Manu
     PLUGIN_CODE             Mhnk
+    PLUGIN_NAME             "IRLoader"
     PRODUCT_NAME            "GuitarImpulseLoader"
     FORMATS                 VST3 Standalone
     IS_SYNTH                FALSE
@@ -29,10 +38,13 @@ juce_add_plugin(IRLoader
     NEEDS_MIDI_OUTPUT       FALSE
     COPY_PLUGIN_AFTER_BUILD FALSE)
 
-file(GLOB IRLOADER_SOURCES CONFIGURE_DEPENDS
-    "${CMAKE_CURRENT_SOURCE_DIR}/Source/*.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/Source/components/*.cpp")
-set(IRLOADER_SOURCES_ALL ${IRLOADER_SOURCES})
+set(IRLOADER_SOURCES
+    "${CMAKE_CURRENT_SOURCE_DIR}/Source/PluginProcessor.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Source/PluginEditor.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Source/components/CustomLookAndFeel.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Source/components/MainControlsComponent.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Source/components/MissingFilesWindow.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Source/components/SlotComponent.cpp")
 target_sources(IRLoader PRIVATE ${IRLOADER_SOURCES})
 target_include_directories(IRLoader PRIVATE Source)
 
@@ -40,6 +52,8 @@ target_compile_definitions(IRLoader PUBLIC
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0
     JUCE_VST3_CAN_REPLACE_VST2=0
+    # Идентификатор старых сборок Projucer с JUCE_VST3_CAN_REPLACE_VST2=1.
+    [[JUCE_VST3_COMPATIBLE_CLASSES=VST3Interface::vst2PluginId(JucePlugin_VSTUniqueID,JucePlugin_Name)]]
     JUCE_DISPLAY_SPLASH_SCREEN=0
     JUCE_STRICT_REFCOUNTEDPOINTER=1)
 
@@ -65,6 +79,7 @@ target_link_libraries(IRLoader
 
 if(IRLOADER_ASAN AND MSVC)
     target_compile_options(IRLoader PUBLIC /fsanitize=address)
+    target_link_options(IRLoader INTERFACE /INCREMENTAL:NO)
 endif()
 
 if(IRLOADER_BUILD_TESTS AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/CMakeLists.txt")

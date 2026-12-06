@@ -15,11 +15,17 @@ int main()
     runner.setAssertOnFailure(false);
     runner.runTestsInCategory("IRLoader");
 
+    int successes = 0;
     int failures = 0;
     for (int i = 0; i < runner.getNumResults(); ++i)
         if (auto* r = runner.getResult(i))
+        {
+            successes += r->passes;
             failures += r->failures;
+        }
 
-    std::cout << "\nИтого провалов: " << failures << std::endl;
+    std::cout << "\nНаборы: " << runner.getNumResults()
+              << ", успешные проверки: " << successes
+              << ", провалы: " << failures << std::endl;
     return failures == 0 ? 0 : 1;
 }

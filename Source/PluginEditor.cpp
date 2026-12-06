@@ -1,4 +1,30 @@
 #include "PluginEditor.h"
+#include "components/MissingFilesWindow.h"
+
+namespace
+{
+class MissingFilesDialog final : public juce::DialogWindow
+{
+public:
+    MissingFilesDialog()
+        : DialogWindow("Missing Impulse Response Files", juce::Colour(0xff323e44), true) {}
+
+    void closeButtonPressed() override
+    {
+        setVisible(false);
+        if (onClose)
+            onClose();
+    }
+
+    bool escapeKeyPressed() override
+    {
+        closeButtonPressed();
+        return true;
+    }
+
+    std::function<void()> onClose;
+};
+}
 GuitarImpulseLoaderAudioProcessorEditor::GuitarImpulseLoaderAudioProcessorEditor(
     GuitarImpulseLoaderAudioProcessor& p)
     : AudioProcessorEditor(&p)
@@ -7,13 +33,18 @@ GuitarImpulseLoaderAudioProcessorEditor::GuitarImpulseLoaderAudioProcessorEditor
     setSize(LayoutConstants::WINDOW_WIDTH, LayoutConstants::WINDOW_HEIGHT);
     initializeComponents();
     setOpaque(true);
+    startTimerHz(10);
 }
-GuitarImpulseLoaderAudioProcessorEditor::~GuitarImpulseLoaderAudioProcessorEditor() = default;
+GuitarImpulseLoaderAudioProcessorEditor::~GuitarImpulseLoaderAudioProcessorEditor()
+{
+    stopTimer();
+    missingFilesDialog.reset();
+}
 void GuitarImpulseLoaderAudioProcessorEditor::initializeComponents()
 {
     mainControls = std::make_unique<MainControlsComponent>(audioProcessor, &customLookAndFeel);
     addAndMakeVisible(mainControls.get());
-    for (int i = 0; i < audioProcessor.NUM_SLOTS; ++i)
+    for (int i = 0; i < GuitarImpulseLoaderAudioProcessor::NUM_SLOTS; ++i)
     {
         slotComponents[static_cast<size_t>(i)] =
             std::make_unique<SlotComponent>(audioProcessor, i, &customLookAndFeel);
@@ -22,13 +53,13 @@ void GuitarImpulseLoaderAudioProcessorEditor::initializeComponents()
     organizationLabel = std::make_unique<juce::Label>(
         "Organization", juce::CharPointer_UTF8("\xC2\xA9 2026 Studio600ru"));
     organizationLabel->setColour(juce::Label::textColourId, LayoutConstants::TEXT_COLOR);
-    organizationLabel->setFont(juce::Font(LayoutConstants::SMALL_FONT_SIZE));
+    organizationLabel->setFont(juce::Font(juce::FontOptions(LayoutConstants::SMALL_FONT_SIZE)));
     organizationLabel->setJustificationType(juce::Justification::right);
     organizationLabel->setBorderSize(juce::BorderSize<int>(0));
     addAndMakeVisible(organizationLabel.get());
     emailLabel = std::make_unique<juce::Label>("Email", "600rub@mail.ru");
     emailLabel->setColour(juce::Label::textColourId, LayoutConstants::TEXT_COLOR);
-    emailLabel->setFont(juce::Font(LayoutConstants::SMALL_FONT_SIZE));
+    emailLabel->setFont(juce::Font(juce::FontOptions(LayoutConstants::SMALL_FONT_SIZE)));
     emailLabel->setJustificationType(juce::Justification::right);
     emailLabel->setBorderSize(juce::BorderSize<int>(0));
     addAndMakeVisible(emailLabel.get());
@@ -38,7 +69,7 @@ void GuitarImpulseLoaderAudioProcessorEditor::paint(juce::Graphics& g)
 {
     g.fillAll(LayoutConstants::BACKGROUND_COLOR);
     g.setColour(LayoutConstants::TEXT_COLOR);
-    g.setFont(juce::Font(LayoutConstants::TITLE_FONT_SIZE, juce::Font::bold));
+    g.setFont(juce::Font(juce::FontOptions(LayoutConstants::TITLE_FONT_SIZE, juce::Font::bold)));
     g.drawText("IMPULSE LOADER",
         getLocalBounds().removeFromTop(LayoutConstants::HEADER_HEIGHT),
         juce::Justification::centred);
@@ -62,26 +93,86 @@ void GuitarImpulseLoaderAudioProcessorEditor::resized()
             footerArea.getBottom() - 2 * LABEL_HEIGHT,
             LABEL_WIDTH, LABEL_HEIGHT);
     }
-    const int slotWidth = bounds.getWidth() / audioProcessor.NUM_SLOTS;
-    for (int i = 0; i < audioProcessor.NUM_SLOTS; ++i)
+    const int slotWidth = bounds.getWidth() / GuitarImpulseLoaderAudioProcessor::NUM_SLOTS;
+    for (int i = 0; i < GuitarImpulseLoaderAudioProcessor::NUM_SLOTS; ++i)
     {
         if (slotComponents[static_cast<size_t>(i)])
             slotComponents[static_cast<size_t>(i)]->setBounds(
                 bounds.removeFromLeft(slotWidth).reduced(LayoutConstants::SLOT_PADDING));
     }
 }
-std::array<SlotComponent*, 4> GuitarImpulseLoaderAudioProcessorEditor::getSlotComponents()
+void GuitarImpulseLoaderAudioProcessorEditor::timerCallback()
 {
-    std::array<SlotComponent*, 4> result;
-    for (int i = 0; i < 4; ++i)
-        result[static_cast<size_t>(i)] = slotComponents[static_cast<size_t>(i)].get();
-    return result;
-}
-void GuitarImpulseLoaderAudioProcessorEditor::refreshAllComponents()
-{
-    if (mainControls)
-        mainControls->refreshFromProcessor();
-    for (auto& slot : slotComponents)
-        if (slot)
+    const auto version = audioProcessor.getStateVersion();
+    if (initialSync || displayedVersion != version)
+    {
+        initialSync = false;
+        displayedVersion = version;
+        mainControls->refreshFolder();
+        for (auto& slot : slotComponents)
             slot->updateControls();
+        needsMissingFilesSync = true;
+    }
+
+    if (!isShowing())
+    {
+        if (missingFilesDialog != nullptr)
+        {
+            missingFilesDialog.reset();
+            needsMissingFilesSync = true;
+        }
+    }
+    else if (needsMissingFilesSync)
+    {
+        needsMissingFilesSync = false;
+        updateMissingFilesDialog();
+    }
+
+    const bool automatic = audioProcessor.getAutoPhaseEnabled();
+    for (auto& slot : slotComponents)
+        slot->setAutomaticPhase(automatic);
+}
+
+void GuitarImpulseLoaderAudioProcessorEditor::updateMissingFilesDialog()
+{
+    const auto missing = audioProcessor.getMissingFiles();
+    if (missingFilesDialog != nullptr && missingFilesDialog->isVisible() && missing == displayedMissing)
+        return;
+
+    missingFilesDialog.reset();
+    displayedMissing = missing;
+    if (std::none_of(missing.begin(), missing.end(), [](const juce::File& file) { return file != juce::File(); }))
+        return;
+
+    auto content = std::make_unique<MissingFilesWindow>(missing);
+    auto dialog = std::make_unique<MissingFilesDialog>();
+    const juce::Component::SafePointer<GuitarImpulseLoaderAudioProcessorEditor> editor(this);
+    const juce::Component::SafePointer<MissingFilesDialog> window(dialog.get());
+    dialog->onClose = [editor, missing]
+    {
+        if (editor != nullptr)
+        {
+            editor->audioProcessor.skipMissingFiles(missing);
+            editor->needsMissingFilesSync = true;
+        }
+    };
+    content->onClose = [window]
+    {
+        if (window != nullptr)
+            window->closeButtonPressed();
+    };
+    content->onLocate = [editor](int index, const juce::File& original, const juce::File& replacement)
+    {
+        if (editor == nullptr || !editor->audioProcessor.locateMissingFile(index, original, replacement))
+            return false;
+        editor->displayedMissing[static_cast<size_t>(index)] = {};
+        return true;
+    };
+
+    dialog->setUsingNativeTitleBar(false);
+    dialog->setResizable(false, false);
+    dialog->setContentOwned(content.release(), true);
+    dialog->centreAroundComponent(this, dialog->getWidth(), dialog->getHeight());
+    dialog->setVisible(true);
+    missingFilesDialog = std::move(dialog);
 }

@@ -1,110 +1,172 @@
 #pragma once
+
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_dsp/juce_dsp.h>
-#include <juce_gui_basics/juce_gui_basics.h>
 #include "SlotParams.h"
-#include "components/MissingFilesWindow.h"
+
 class GuitarImpulseLoaderAudioProcessor : public juce::AudioProcessor
 {
 public:
-    static constexpr int    NUM_SLOTS = 4;
+    static constexpr int NUM_SLOTS = 4;
     static constexpr double MAX_IMPULSE_SECONDS = 0.1;
-    static constexpr int    MAX_IMPULSE_SAMPLES = 262144;
-    static constexpr float  MAX_DELAY_SECONDS = 1.0f;
+    static constexpr int MAX_IMPULSE_SAMPLES = 262144;
+    static constexpr float MAX_DELAY_MILLISECONDS = 5.0f;
+
     GuitarImpulseLoaderAudioProcessor();
     ~GuitarImpulseLoaderAudioProcessor() override;
     void prepareToPlay(double sampleRate, int samplesPerBlock) override;
     void releaseResources() override;
+    bool isBusesLayoutSupported(const BusesLayout&) const override;
     void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override { return true; }
     const juce::String getName() const override;
-    bool  acceptsMidi()  const override { return false; }
-    bool  producesMidi() const override { return false; }
+    bool acceptsMidi() const override { return false; }
+    bool producesMidi() const override { return false; }
     double getTailLengthSeconds() const override;
-    int  getNumPrograms()  override { return 1; }
-    int  getCurrentProgram() override { return 0; }
+    int getNumPrograms() override { return 1; }
+    int getCurrentProgram() override { return 0; }
     void setCurrentProgram(int) override {}
     const juce::String getProgramName(int) override { return {}; }
     void changeProgramName(int, const juce::String&) override {}
-    void getStateInformation(juce::MemoryBlock& destData) override;
-    void setStateInformation(const void* data, int sizeInBytes) override;
-    bool loadImpulse(int slotIndex, const juce::File& file);
+    void getStateInformation(juce::MemoryBlock&) override;
+    void setStateInformation(const void*, int) override;
+
+    juce::AudioProcessorValueTreeState& getParameters() noexcept { return parameters; }
+    static juce::String slotParameterID(int slot, juce::StringRef name);
+    bool loadImpulse(int slotIndex, const juce::File&);
     void clearImpulse(int slotIndex);
-    void updateConvolution();
-    void exportSummedImpulse();
-    const SlotParams& getSlot(int i) const noexcept { return slots[i]; }
-    void setSlotBypassed(int i, bool v);
+    SlotParams getSlot(int i) const;
+    void setSlotBypassed(int i, bool);
     void setSlotVolume(int i, float gainLinear);
-    void setSlotPhaseInverted(int i, bool v);
+    void setSlotPhaseInverted(int i, bool);
     void setSlotLowCut(int i, float hz);
     void setSlotHighCut(int i, float hz);
     void setSlotDelay(int i, float seconds);
     void soloSlot(int i);
     void clearSolo();
-    int  getSoloedSlot() const noexcept { return soloedSlot; }
-    void addRecentIR(int slotIndex, const juce::File& file);
-    juce::Array<juce::File> getRecentIRs(int slotIndex) const;
-    float getGlobalGain()       const noexcept { return globalGain; }
-    void  setGlobalGain(float g);
-    bool  getAutoPhaseEnabled()  const noexcept { return autoPhaseEnabled; }
-    void  setAutoPhaseEnabled(bool v);
-    bool  getAutoPhasePositive() const noexcept { return autoPhasePositive; }
-    void  setAutoPhasePositive(bool v);
-    void              setGlobalIRFolder(const juce::File& directory);
-    juce::File        getGlobalIRFolder() const;
+    int getSoloedSlot() const noexcept { return soloedSlot.load(); }
+    unsigned getStateVersion() const noexcept { return stateVersion.load(); }
+    float getGlobalGain() const noexcept;
+    void setGlobalGain(float gainLinear);
+    bool getAutoPhaseEnabled() const noexcept { return autoPhase->load() >= 0.5f; }
+    void setAutoPhaseEnabled(bool);
+    bool getAutoPhasePositive() const noexcept { return autoPhasePositive->load() >= 0.5f; }
+    void setAutoPhasePositive(bool);
+
+    void setGlobalIRFolder(const juce::File&);
+    juce::File getGlobalIRFolder() const;
     juce::Array<juce::File> getIRFilesInGlobalFolder() const;
-    void addGlobalIRFolderListener(juce::ChangeListener* l);
-    void removeGlobalIRFolderListener(juce::ChangeListener* l);
-    void       setLastBrowsedDirectory(const juce::File& dir);
+    void setLastBrowsedDirectory(const juce::File&);
     juce::File getLastBrowsedDirectory() const;
-    void checkAndReloadMissingFiles(std::function<void()> completionCallback = nullptr);
-    bool savePreset(const juce::File& file) const;
-    bool loadPreset(const juce::File& file);
+    juce::Array<juce::File> getRecentIRs(int slotIndex) const;
+
+    using MissingFiles = std::array<juce::File, NUM_SLOTS>;
+    MissingFiles getMissingFiles() const;
+    bool locateMissingFile(int slotIndex, const juce::File& original, const juce::File& replacement);
+    void skipMissingFiles(const MissingFiles&);
+    bool savePreset(const juce::File&) const;
+    bool loadPreset(const juce::File&);
     static juce::File getDefaultPresetsFolder();
+    void exportSummedImpulse();
+    bool exportSummedImpulse(const juce::File&) const;
+
 private:
+    struct Preferences
+    {
+        Preferences();
+        juce::InterProcessLock processLock { "studio600.GuitarImpulseLoader.settings" };
+        juce::ApplicationProperties properties;
+    };
+
+    struct Impulse
+    {
+        juce::AudioBuffer<float> samples;
+        double sampleRate = 0.0;
+        bool positive = true;
+    };
+
+    struct LoadRequest
+    {
+        Impulse impulse;
+        LoadRequest* next = nullptr;
+    };
+
+    using Filter = juce::dsp::ProcessorDuplicator<juce::dsp::IIR::Filter<float>,
+                                                  juce::dsp::IIR::Coefficients<float>>;
+
     struct SlotEngine
     {
+        explicit SlotEngine(juce::dsp::ConvolutionMessageQueue& queue) : convolution(queue) {}
+        ~SlotEngine();
+        void publish(const Impulse&);
+        void consume();
+        void reset();
+        void reclaim();
+
         juce::dsp::Convolution convolution;
-        juce::dsp::ProcessorDuplicator<juce::dsp::IIR::Filter<float>,
-            juce::dsp::IIR::Coefficients<float>> lowCutFilter;
-        juce::dsp::ProcessorDuplicator<juce::dsp::IIR::Filter<float>,
-            juce::dsp::IIR::Coefficients<float>> highCutFilter;
+        Filter lowCutFilter, highCutFilter;
         juce::dsp::DelayLine<float> delayLine;
         juce::AudioBuffer<float> scratchBuffer;
-        bool detectedPositivePolarity = true;
+        juce::SmoothedValue<float> gain, lowCut, highCut;
+        float lastLowCut = 0.0f, lastHighCut = 0.0f;
+        std::atomic<LoadRequest*> pending { nullptr }, retired { nullptr };
+        std::atomic<bool> hasIR { false };
+        bool positive = true;
+        bool wasActive = false;
     };
-    juce::File lastBrowsedDirectory;
+
+    struct SlotParameters
+    {
+        const std::atomic<float>* bypass;
+        const std::atomic<float>* volume;
+        const std::atomic<float>* phase;
+        const std::atomic<float>* lowCut;
+        const std::atomic<float>* highCut;
+        const std::atomic<float>* delay;
+    };
+
+    using APVTS = juce::AudioProcessorValueTreeState;
+    static APVTS::ParameterLayout createParameterLayout();
+    template <size_t... Indices>
+    auto createEngines(std::index_sequence<Indices...>)
+    {
+        return std::array<SlotEngine, NUM_SLOTS> { { ((void) Indices, SlotEngine(convolutionQueue))... } };
+    }
+    void setParameter(const juce::String& id, float value);
+    void setSlotParameter(int i, juce::StringRef id, float value);
+    void resetSlotParameters(int i);
+    float signedGain(int i, bool positive, float global, bool automatic, bool targetPositive) const;
+
+    static Impulse readImpulse(const juce::File&);
+    void installImpulse(int i, const juce::File&, Impulse);
+    void addRecentIR(int i, const juce::File&);
+    void updateFolder(const juce::File&);
+    juce::ValueTree migrateLegacyState(const juce::ValueTree&, bool isPreset);
+    void restoreState(juce::ValueTree);
+    juce::AudioBuffer<float> buildProcessedSummedImpulse(double sampleRate) const;
+    static bool writeImpulse(const juce::File&, const juce::AudioBuffer<float>&, double sampleRate);
+
+    APVTS parameters;
+    std::array<SlotParameters, NUM_SLOTS> slotParameters {};
+    const std::atomic<float>* globalGain = parameters.getRawParameterValue("gain");
+    const std::atomic<float>* autoPhase = parameters.getRawParameterValue("autoPhase");
+    const std::atomic<float>* autoPhasePositive = parameters.getRawParameterValue("autoPhasePositive");
+    std::atomic<int> soloedSlot { -1 };
+    std::atomic<unsigned> stateVersion { 0 };
+
+    juce::dsp::ConvolutionMessageQueue convolutionQueue;
     std::array<SlotEngine, NUM_SLOTS> slotEngines;
     juce::AudioBuffer<float> mixBuffer;
-    SlotParams slots[NUM_SLOTS];
-    int soloedSlot = -1;
-    float globalGain = juce::Decibels::decibelsToGain(-13.0f);
-    bool  autoPhaseEnabled = true;
-    bool  autoPhasePositive = true;
-    bool isLoading = false;
-    std::function<void()> missingFilesCompletionCallback;
+    double processingRate = 0.0;
+    std::atomic<double> exportRate { 0.0 };
+
+    juce::SharedResourcePointer<Preferences> prefs;
+    mutable juce::CriticalSection controlLock;
+    juce::ValueTree paths { "IRPaths" };
+    std::array<Impulse, NUM_SLOTS> impulses;
+    juce::Array<juce::File> folderFiles;
     std::unique_ptr<juce::FileChooser> exportFileChooser;
-    juce::File globalIRFolder;
-    mutable juce::CriticalSection globalIRMutex;
-    juce::ListenerList<juce::ChangeListener> globalIRListeners;
-    juce::ValueTree state{ "PluginState" };
-    void updateState();
-    void loadFromState();
-    void loadAvailableImpulses();
-    void loadSlotConvolution(int slotIndex);
-    void refreshSlotEngineParams(int slotIndex);
-    void applySlotProcessing(juce::AudioBuffer<float>& buffer,
-        double sampleRate,
-        const SlotParams& params) const;
-    bool detectImpulsePolarity(const juce::AudioBuffer<float>& buffer) const;
-    juce::AudioBuffer<float> buildProcessedSummedImpulse() const;
-    void showMissingFilesDialog(const juce::StringArray& missingFiles,
-        const juce::StringArray& slotNames,
-        const juce::Array<int>& slotIndices,
-        std::function<void()>    completionCallback);
-    static juce::File getPreferencesFile();
-    mutable std::unique_ptr<juce::PropertiesFile> prefs;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(GuitarImpulseLoaderAudioProcessor)
 };

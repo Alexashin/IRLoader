@@ -102,7 +102,7 @@ void CustomLookAndFeel::drawToggleButton(juce::Graphics& g, juce::ToggleButton& 
         g.strokePath(tick, juce::PathStrokeType(2.0f));
     }
     g.setColour(LayoutConstants::TEXT_COLOR);
-    g.setFont(fontSize);
+    g.setFont(juce::Font(juce::FontOptions(fontSize)));
     if (!button.isEnabled())
         g.setOpacity(0.5f);
     g.drawFittedText(button.getButtonText(),

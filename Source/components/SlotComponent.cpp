@@ -9,20 +9,29 @@ SlotComponent::SlotComponent(GuitarImpulseLoaderAudioProcessor& processor,
     jassert(juce::isPositiveAndBelow(slotIndex, GuitarImpulseLoaderAudioProcessor::NUM_SLOTS));
     setupControls();
     applyCustomLookAndFeel();
-    updateUIFromParameters();
-    audioProcessor.addGlobalIRFolderListener(this);
+    auto& state = audioProcessor.getParameters();
+    const auto id = [this](juce::StringRef key)
+    {
+        return GuitarImpulseLoaderAudioProcessor::slotParameterID(slotIndex, key);
+    };
+    bypassAttachment.emplace(state, id("bypass"), bypassButton);
+    phaseAttachment.emplace(state, id("phase"), phaseButton);
+    volumeAttachment.emplace(state, id("volume"), volumeSlider);
+    lowCutAttachment.emplace(state, id("lowcut"), lowCutSlider);
+    highCutAttachment.emplace(state, id("highcut"), highCutSlider);
+    delayAttachment.emplace(state, id("delay"), delaySlider);
+    updateControls();
+    setAutomaticPhase(audioProcessor.getAutoPhaseEnabled());
 }
 SlotComponent::~SlotComponent()
 {
     fileChooser.reset();
-    audioProcessor.removeGlobalIRFolderListener(this);
     if (customLookAndFeel)
         for (auto* c : getChildren())
             c->setLookAndFeel(nullptr);
 }
 void SlotComponent::setupControls()
 {
-    const auto& slot = audioProcessor.getSlot(slotIndex);
     loadButton.setButtonText("LOAD IR " + juce::String(slotIndex + 1));
     loadButton.onClick = [this] { loadImpulse(); };
     addAndMakeVisible(loadButton);
@@ -31,32 +40,13 @@ void SlotComponent::setupControls()
     clearButton.setEnabled(false);
     addAndMakeVisible(clearButton);
     bypassButton.setButtonText("Bypass");
-    bypassButton.setToggleState(slot.bypassed, juce::dontSendNotification);
-    bypassButton.setClickingTogglesState(true);
-    bypassButton.onClick = [this]
-        {
-            audioProcessor.setSlotBypassed(slotIndex, bypassButton.getToggleState());
-        };
     addAndMakeVisible(bypassButton);
     soloButton.setButtonText("Solo");
     soloButton.setClickingTogglesState(false);
-    soloButton.onClick = [this]
-        {
-            audioProcessor.soloSlot(slotIndex);
-            if (auto* editor = audioProcessor.getActiveEditor())
-                if (auto* e = dynamic_cast<juce::AudioProcessorEditor*> (editor))
-                    for (auto* c : e->getChildren())
-                        if (auto* sc = dynamic_cast<SlotComponent*> (c))
-                            sc->updateControls();
-        };
+    soloButton.onClick = [this] { audioProcessor.soloSlot(slotIndex); };
     addAndMakeVisible(soloButton);
     phaseButton.setButtonText("Phase");
-    phaseButton.setToggleState(slot.phaseInverted, juce::dontSendNotification);
-    phaseButton.setClickingTogglesState(true);
-    phaseButton.onClick = [this]
-        {
-            audioProcessor.setSlotPhaseInverted(slotIndex, phaseButton.getToggleState());
-        };
+    phaseButton.setTooltip("Invert the slot phase");
     addAndMakeVisible(phaseButton);
     prevIRButton.onClick = [this] { stepIR(-1); };
     nextIRButton.onClick = [this] { stepIR(+1); };
@@ -65,57 +55,28 @@ void SlotComponent::setupControls()
     recentButton.onClick = [this] { showRecentMenu(); };
     addAndMakeVisible(recentButton);
     volumeSlider.setSliderStyle(juce::Slider::RotaryVerticalDrag);
-    volumeSlider.setRange(LayoutConstants::GAIN_DB_MIN, LayoutConstants::GAIN_DB_MAX, 0.1);
     volumeSlider.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 60, 20);
-    volumeSlider.setSkewFactorFromMidPoint(-6.0);
-    volumeSlider.setValue(juce::Decibels::gainToDecibels(slot.volume), juce::dontSendNotification);
-    volumeSlider.onValueChange = [this]
-        {
-            audioProcessor.setSlotVolume(slotIndex,
-                juce::Decibels::decibelsToGain((float)volumeSlider.getValue()));
-        };
     volumeLabel.setText("VOLUME (dB)", juce::dontSendNotification);
     volumeLabel.setJustificationType(juce::Justification::centred);
     addAndMakeVisible(volumeSlider);
     addAndMakeVisible(volumeLabel);
     delaySlider.setSliderStyle(juce::Slider::RotaryVerticalDrag);
-    delaySlider.setRange(LayoutConstants::DELAY_MIN * 1000.0,
-        LayoutConstants::DELAY_MAX * 1000.0, 0.01);
     delaySlider.setTextValueSuffix(" ms");
     delaySlider.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 60, 20);
-    delaySlider.setValue(slot.delayTime * 1000.0f, juce::dontSendNotification);
-    delaySlider.onValueChange = [this]
-        {
-            audioProcessor.setSlotDelay(slotIndex,
-                juce::jlimit(LayoutConstants::DELAY_MIN, LayoutConstants::DELAY_MAX,
-                    (float)delaySlider.getValue() / 1000.0f));
-        };
     delayLabel.setText("Offset", juce::dontSendNotification);
     delayLabel.setJustificationType(juce::Justification::centred);
     addAndMakeVisible(delaySlider);
     addAndMakeVisible(delayLabel);
     lowCutSlider.setSliderStyle(juce::Slider::RotaryVerticalDrag);
-    lowCutSlider.setRange(LayoutConstants::FREQ_MIN, 1000.0, 1.0);
     lowCutSlider.setTextValueSuffix(" Hz");
     lowCutSlider.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 60, 20);
-    lowCutSlider.setValue(slot.lowCutFreq, juce::dontSendNotification);
-    lowCutSlider.onValueChange = [this]
-        {
-            audioProcessor.setSlotLowCut(slotIndex, (float)lowCutSlider.getValue());
-        };
     lowCutLabel.setText("LOW CUT", juce::dontSendNotification);
     lowCutLabel.setJustificationType(juce::Justification::centred);
     addAndMakeVisible(lowCutSlider);
     addAndMakeVisible(lowCutLabel);
     highCutSlider.setSliderStyle(juce::Slider::RotaryVerticalDrag);
-    highCutSlider.setRange(1000.0, LayoutConstants::FREQ_MAX, 1.0);
     highCutSlider.setTextValueSuffix(" Hz");
     highCutSlider.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 60, 20);
-    highCutSlider.setValue(slot.highCutFreq, juce::dontSendNotification);
-    highCutSlider.onValueChange = [this]
-        {
-            audioProcessor.setSlotHighCut(slotIndex, (float)highCutSlider.getValue());
-        };
     highCutLabel.setText("HIGH CUT", juce::dontSendNotification);
     highCutLabel.setJustificationType(juce::Justification::centred);
     addAndMakeVisible(highCutSlider);
@@ -123,28 +84,19 @@ void SlotComponent::setupControls()
     fileLabel.setText("No file loaded", juce::dontSendNotification);
     fileLabel.setJustificationType(juce::Justification::centred);
     addAndMakeVisible(fileLabel);
-    updateFileLabel();
     irDropdownLabel.setText("Folder:", juce::dontSendNotification);
     irDropdownLabel.setJustificationType(juce::Justification::centredLeft);
     addAndMakeVisible(irDropdownLabel);
     irDropdown.onChange = [this]
+    {
+        const int index = irDropdown.getSelectedId() - 1;
+        if (juce::isPositiveAndBelow(index, folderFiles.size()))
         {
-            const int id = irDropdown.getSelectedId();
-            if (id > 0)
-            {
-                auto files = audioProcessor.getIRFilesInGlobalFolder();
-                const int idx = id - 1;
-                if (juce::isPositiveAndBelow(idx, files.size()))
-                {
-                    audioProcessor.loadImpulse(slotIndex, files[idx]);
-                    updateFileLabel();
-                    updateUIFromParameters();
-                    repaint();
-                }
-            }
-        };
+            audioProcessor.loadImpulse(slotIndex, folderFiles[index]);
+            updateFileLabel();
+        }
+    };
     addAndMakeVisible(irDropdown);
-    refreshIRDropdown();
 }
 void SlotComponent::applyCustomLookAndFeel()
 {
@@ -198,139 +150,106 @@ void SlotComponent::paint(juce::Graphics& g)
 }
 void SlotComponent::updateFileLabel()
 {
-    const auto& file = audioProcessor.getSlot(slotIndex).impulseFile;
-    if (file.existsAsFile())
-    {
-        fileLabel.setText(file.getFileName(), juce::dontSendNotification);
-        fileLabel.setTooltip(file.getFullPathName());
-        clearButton.setEnabled(true);
-    }
-    else
-    {
-        fileLabel.setText("File is not selected", juce::dontSendNotification);
-        fileLabel.setTooltip("Click 'Load IR' to select impulse file");
-        clearButton.setEnabled(false);
-    }
-    auto files = audioProcessor.getIRFilesInGlobalFolder();
-    prevIRButton.setEnabled(files.size() > 1);
-    nextIRButton.setEnabled(files.size() > 1);
+    const auto file = audioProcessor.getSlot(slotIndex).impulseFile;
+    const bool hasFile = file != juce::File();
+    fileLabel.setText(hasFile ? file.getFileName() : "File is not selected", juce::dontSendNotification);
+    fileLabel.setTooltip(hasFile ? file.getFullPathName() : "Click 'Load IR' to select impulse file");
+    clearButton.setEnabled(hasFile);
+    irDropdown.setSelectedId(folderFiles.indexOf(file) + 1, juce::dontSendNotification);
 }
+
 void SlotComponent::loadImpulse()
 {
     fileChooser = std::make_unique<juce::FileChooser>(
-        "Select Impulse File",
-        audioProcessor.getLastBrowsedDirectory(),
-        "*.wav;*.aif;*.aiff;*.flac;*.mp3");
-    fileChooser->launchAsync(
-        juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-        [this](const juce::FileChooser& fc)
+        "Select Impulse File", audioProcessor.getLastBrowsedDirectory(), "*.wav;*.aif;*.aiff;*.flac;*.mp3");
+    const SafePointer<SlotComponent> component(this);
+    fileChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+        [component](const juce::FileChooser& chooser)
         {
-            auto file = fc.getResult();
+            if (component == nullptr)
+                return;
+            const auto file = chooser.getResult();
+            component->fileChooser.reset();
             if (file.existsAsFile())
             {
-                audioProcessor.setLastBrowsedDirectory(
-                    file.getParentDirectory());
-                if (audioProcessor.loadImpulse(slotIndex, file))
-                {
-                    updateFileLabel();
-                    updateUIFromParameters();
-                    repaint();
-                }
+                component->audioProcessor.setLastBrowsedDirectory(file.getParentDirectory());
+                if (component->audioProcessor.loadImpulse(component->slotIndex, file))
+                    component->updateFileLabel();
             }
-            fileChooser.reset();
         });
 }
+
 void SlotComponent::clearImpulse()
 {
     audioProcessor.clearImpulse(slotIndex);
-    irDropdown.setSelectedId(0, juce::dontSendNotification);
     updateFileLabel();
-    updateUIFromParameters();
-    clearButton.setEnabled(false);
-    repaint();
 }
+
 void SlotComponent::updateControls()
 {
-    updateUIFromParameters();
+    auto files = audioProcessor.getIRFilesInGlobalFolder();
+    if (files != folderFiles)
+    {
+        folderFiles = std::move(files);
+        irDropdown.clear(juce::dontSendNotification);
+        for (int i = 0; i < folderFiles.size(); ++i)
+            irDropdown.addItem(folderFiles[i].getFileName(), i + 1);
+    }
+    irDropdown.setEnabled(!folderFiles.isEmpty());
+    prevIRButton.setEnabled(folderFiles.size() > 1);
+    nextIRButton.setEnabled(folderFiles.size() > 1);
+    soloButton.setToggleState(audioProcessor.getSoloedSlot() == slotIndex, juce::dontSendNotification);
     updateFileLabel();
     repaint();
 }
-void SlotComponent::changeListenerCallback(juce::ChangeBroadcaster*)
+
+void SlotComponent::setAutomaticPhase(bool enabled)
 {
-    refreshIRDropdown();
-    updateFileLabel();
+    if (phaseButton.isEnabled() != enabled)
+        return;
+
+    phaseButton.setEnabled(!enabled);
+    phaseButton.setButtonText(enabled ? "Auto" : "Phase");
+    phaseButton.setTooltip(enabled ? "Phase is controlled by Auto Phase" : "Invert the slot phase");
 }
-void SlotComponent::refreshIRDropdown()
-{
-    irDropdown.clear(juce::dontSendNotification);
-    auto files = audioProcessor.getIRFilesInGlobalFolder();
-    for (int i = 0; i < files.size(); ++i)
-        irDropdown.addItem(files[i].getFileName(), i + 1);
-    irDropdown.setEnabled(files.size() > 0);
-}
+
 void SlotComponent::stepIR(int delta)
 {
-    auto files = audioProcessor.getIRFilesInGlobalFolder();
-    if (files.isEmpty()) return;
-    const auto& current = audioProcessor.getSlot(slotIndex).impulseFile;
-    int currentIdx = -1;
-    for (int i = 0; i < files.size(); ++i)
-        if (files[i] == current) { currentIdx = i; break; }
-    int nextIdx;
-    if (currentIdx == -1)
-        nextIdx = (delta > 0) ? 0 : files.size() - 1;
-    else
-        nextIdx = (currentIdx + delta + files.size()) % files.size();
-    audioProcessor.loadImpulse(slotIndex, files[nextIdx]);
+    if (folderFiles.isEmpty())
+        return;
+
+    const int size = folderFiles.size();
+    const int current = irDropdown.getSelectedId() - 1;
+    const int next = current >= 0 ? (current + delta + size) % size : (delta > 0 ? 0 : size - 1);
+    audioProcessor.loadImpulse(slotIndex, folderFiles[next]);
     updateFileLabel();
-    irDropdown.setSelectedId(nextIdx + 1, juce::dontSendNotification);
-    repaint();
 }
+
 void SlotComponent::showRecentMenu()
 {
     auto recents = audioProcessor.getRecentIRs(slotIndex);
     if (recents.isEmpty())
     {
         juce::AlertWindow::showMessageBoxAsync(
-            juce::AlertWindow::InfoIcon, "Recent IRs",
-            "No recent files for this slot yet.");
+            juce::AlertWindow::InfoIcon, "Recent IRs", "No recent files for this slot yet.");
         return;
     }
     juce::PopupMenu menu;
     menu.addSectionHeader("Recent IRs - Slot " + juce::String(slotIndex + 1));
     for (int i = 0; i < recents.size(); ++i)
         menu.addItem(i + 1, recents[i].getFileName());
+
+    const SafePointer<SlotComponent> component(this);
     menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(recentButton),
-        [this, recents](int result)
+        [component, recents = std::move(recents)](int result)
         {
-            if (result > 0 && result <= recents.size())
-            {
-                const auto& file = recents[result - 1];
-                if (file.existsAsFile())
-                {
-                    audioProcessor.loadImpulse(slotIndex, file);
-                    updateFileLabel();
-                    updateUIFromParameters();
-                    repaint();
-                }
-                else
-                {
-                    juce::AlertWindow::showMessageBoxAsync(
-                        juce::AlertWindow::WarningIcon, "Recent IRs",
-                        "File no longer exists:\n" + file.getFullPathName());
-                }
-            }
+            if (component == nullptr || result <= 0 || result > recents.size())
+                return;
+            const auto& file = recents[result - 1];
+            if (component->audioProcessor.loadImpulse(component->slotIndex, file))
+                component->updateFileLabel();
+            else
+                juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::WarningIcon, "Recent IRs",
+                    "Could not load:\n" + file.getFullPathName());
         });
-}
-void SlotComponent::updateUIFromParameters()
-{
-    const auto& slot = audioProcessor.getSlot(slotIndex);
-    bypassButton.setToggleState(slot.bypassed, juce::dontSendNotification);
-    phaseButton.setToggleState(slot.phaseInverted, juce::dontSendNotification);
-    soloButton.setToggleState(audioProcessor.getSoloedSlot() == slotIndex,
-        juce::dontSendNotification);
-    volumeSlider.setValue(juce::Decibels::gainToDecibels(slot.volume), juce::dontSendNotification);
-    delaySlider.setValue(slot.delayTime * 1000.0f, juce::dontSendNotification);
-    lowCutSlider.setValue(slot.lowCutFreq, juce::dontSendNotification);
-    highCutSlider.setValue(slot.highCutFreq, juce::dontSendNotification);
 }

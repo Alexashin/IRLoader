@@ -1,14 +1,14 @@
 juce_add_console_app(IRLoaderTests PRODUCT_NAME "IRLoaderTests")
 
 # Тесты компилируют исходники плагина напрямую (общая библиотека плагина не отдаёт пути модулей JUCE).
-target_sources(IRLoaderTests PRIVATE Main.cpp ProcessorTests.cpp ${IRLOADER_SOURCES_ALL})
+target_sources(IRLoaderTests PRIVATE Main.cpp ProcessorTests.cpp ${IRLOADER_SOURCES})
 target_include_directories(IRLoaderTests PRIVATE ${CMAKE_SOURCE_DIR}/Source)
 target_compile_definitions(IRLoaderTests PRIVATE
     JUCE_UNIT_TESTS=1
     JUCE_USE_CURL=0
     JUCE_WEB_BROWSER=0
     JUCE_STRICT_REFCOUNTEDPOINTER=1
-    JucePlugin_Name="GuitarImpulseLoader"
+    JucePlugin_Name="GuitarImpulseLoaderTests"
     JucePlugin_Manufacturer="studio600")
 target_link_libraries(IRLoaderTests PRIVATE
     juce::juce_audio_basics juce::juce_audio_devices juce::juce_audio_formats
@@ -16,5 +16,10 @@ target_link_libraries(IRLoaderTests PRIVATE
     juce::juce_data_structures juce::juce_dsp juce::juce_events
     juce::juce_graphics juce::juce_gui_basics juce::juce_gui_extra
     juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
+
+if(IRLOADER_ASAN AND MSVC)
+    target_compile_options(IRLoaderTests PRIVATE /fsanitize=address)
+    target_link_options(IRLoaderTests PRIVATE /INCREMENTAL:NO)
+endif()
 
 add_test(NAME IRLoaderTests COMMAND IRLoaderTests)

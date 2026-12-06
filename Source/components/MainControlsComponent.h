@@ -4,7 +4,6 @@
 #include "../PluginProcessor.h"
 #include "LayoutConstants.h"
 #include "CustomLookAndFeel.h"
-class GuitarImpulseLoaderAudioProcessorEditor;
 class MainControlsComponent : public juce::Component
 {
 public:
@@ -12,13 +11,7 @@ public:
         CustomLookAndFeel* lookAndFeel = nullptr);
     ~MainControlsComponent() override;
     void resized() override;
-    void updateGainValueDisplay();
-    juce::TextEditor& getIRFolderEditor() { return irFolderEditor; }
-    juce::TextButton& getIRFolderBrowseButton() { return irFolderBrowseButton; }
-    juce::Slider& getGainSlider() { return gainSlider; }
-    juce::Label& getGainLabel() { return gainLabel; }
-    juce::Label& getGainValueLabel() { return gainValueLabel; }
-    void refreshFromProcessor();
+    void refreshFolder();
 private:
     GuitarImpulseLoaderAudioProcessor& audioProcessor;
     CustomLookAndFeel* customLookAndFeel;
@@ -34,6 +27,12 @@ private:
     juce::TextButton savePresetButton{ "Save Preset" };
     juce::TextButton loadPresetButton{ "Load Preset" };
     std::unique_ptr<juce::FileChooser> presetChooser;
+    juce::File displayedFolder;
+    std::optional<juce::AudioProcessorValueTreeState::SliderAttachment> gainAttachment;
+    std::optional<juce::AudioProcessorValueTreeState::ButtonAttachment> autoPhaseAttachment, phaseDirectionAttachment;
+    void updateGainValueDisplay();
+    void refreshPhaseDirection();
+    void applyFolderText();
     void setupControls();
     void applyCustomLookAndFeel();
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(MainControlsComponent)

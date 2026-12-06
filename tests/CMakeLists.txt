@@ -24,3 +24,17 @@ if(IRLOADER_ASAN AND MSVC)
 endif()
 
 add_test(NAME IRLoaderTests COMMAND IRLoaderTests)
+
+# Утилита для проверки в DAW (tools/daw): выдаёт блок состояния с загруженным IR.
+juce_add_console_app(IRLoaderStateDump PRODUCT_NAME "IRLoaderStateDump")
+target_sources(IRLoaderStateDump PRIVATE StateDump.cpp ${IRLOADER_SOURCES})
+target_include_directories(IRLoaderStateDump PRIVATE ${CMAKE_SOURCE_DIR}/Source)
+target_compile_definitions(IRLoaderStateDump PRIVATE
+    JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0 JUCE_STRICT_REFCOUNTEDPOINTER=1
+    JucePlugin_Name="IRLoader" JucePlugin_Manufacturer="studio600")
+target_link_libraries(IRLoaderStateDump PRIVATE
+    juce::juce_audio_basics juce::juce_audio_devices juce::juce_audio_formats
+    juce::juce_audio_processors juce::juce_audio_utils juce::juce_core
+    juce::juce_data_structures juce::juce_dsp juce::juce_events
+    juce::juce_graphics juce::juce_gui_basics juce::juce_gui_extra
+    juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)

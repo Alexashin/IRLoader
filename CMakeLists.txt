@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(IRLoader VERSION 2.0.0 LANGUAGES C CXX)
+project(IRLoader VERSION 2.0.1 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -18,6 +18,13 @@ if(IRLOADER_ASAN AND MSVC)
         string(REGEX REPLACE "[/-]RTC[1csu]+" "" CMAKE_${language}_FLAGS_DEBUG
             "${CMAKE_${language}_FLAGS_DEBUG}")
     endforeach()
+endif()
+
+# Runtime Visual C++ вшивается в бинарник: плагин не зависит от версии msvcp140.dll на компьютере пользователя.
+# Сборка свежим MSVC со старой msvcp140.dll (до 14.40) роняет хост на первом std::mutex.
+# Задаётся до add_subdirectory, чтобы действовать и на цели JUCE. ASan оставлен на динамическом runtime.
+if(NOT IRLOADER_ASAN)
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 endif()
 
 if(NOT EXISTS "${IRLOADER_JUCE_DIR}/CMakeLists.txt")

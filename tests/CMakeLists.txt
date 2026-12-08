@@ -12,6 +12,7 @@ target_compile_definitions(IRLoaderTests PRIVATE
     JucePlugin_Name="GuitarImpulseLoaderTests"
     JucePlugin_Manufacturer="studio600")
 target_link_libraries(IRLoaderTests PRIVATE
+    IRLoaderAssets
     juce::juce_audio_basics juce::juce_audio_devices juce::juce_audio_formats
     juce::juce_audio_processors juce::juce_audio_utils juce::juce_core
     juce::juce_data_structures juce::juce_dsp juce::juce_events
@@ -33,6 +34,22 @@ target_compile_definitions(IRLoaderStateDump PRIVATE
     JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0 JUCE_STRICT_REFCOUNTEDPOINTER=1
     JucePlugin_Name="IRLoader" JucePlugin_Manufacturer="studio600")
 target_link_libraries(IRLoaderStateDump PRIVATE
+    IRLoaderAssets
+    juce::juce_audio_basics juce::juce_audio_devices juce::juce_audio_formats
+    juce::juce_audio_processors juce::juce_audio_utils juce::juce_core
+    juce::juce_data_structures juce::juce_dsp juce::juce_events
+    juce::juce_graphics juce::juce_gui_basics juce::juce_gui_extra
+    juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
+
+# Снимки окна плагина в PNG без показа на экране: IRLoaderSnapshot <папка>.
+juce_add_console_app(IRLoaderSnapshot PRODUCT_NAME "IRLoaderSnapshot")
+target_sources(IRLoaderSnapshot PRIVATE Snapshot.cpp ${IRLOADER_SOURCES})
+target_include_directories(IRLoaderSnapshot PRIVATE ${CMAKE_SOURCE_DIR}/Source)
+target_compile_definitions(IRLoaderSnapshot PRIVATE
+    JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0 JUCE_STRICT_REFCOUNTEDPOINTER=1
+    JucePlugin_Name="IRLoaderSnapshot" JucePlugin_Manufacturer="studio600")
+target_link_libraries(IRLoaderSnapshot PRIVATE
+    IRLoaderAssets
     juce::juce_audio_basics juce::juce_audio_devices juce::juce_audio_formats
     juce::juce_audio_processors juce::juce_audio_utils juce::juce_core
     juce::juce_data_structures juce::juce_dsp juce::juce_events

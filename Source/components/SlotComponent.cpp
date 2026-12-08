@@ -1,14 +1,37 @@
 #include "SlotComponent.h"
-SlotComponent::SlotComponent(GuitarImpulseLoaderAudioProcessor& processor,
-    int slotIdx,
-    CustomLookAndFeel* lookAndFeelPtr)
+
+namespace
+{
+using ui::utf8;
+namespace brand = ui::brand;
+
+juce::String number(double value, int decimals)
+{
+    return juce::String(value, decimals).replaceCharacter('.', ',');
+}
+
+double parseNumber(const juce::String& text)
+{
+    const auto value = text.replaceCharacter(',', '.').getDoubleValue();
+    return text.containsIgnoreCase(utf8("к")) ? value * 1000.0 : value;
+}
+
+juce::String frequency(double hz)
+{
+    return hz < 1000.0 ? juce::String(juce::roundToInt(hz)) + utf8(" Гц") : number(hz / 1000.0, 1) + utf8(" кГц");
+}
+}
+
+SlotComponent::SlotComponent(GuitarImpulseLoaderAudioProcessor& processor, int slotIdx)
     : audioProcessor(processor)
     , slotIndex(slotIdx)
-    , customLookAndFeel(lookAndFeelPtr)
+    , volumeKnob(utf8("Громкость"))
+    , delayKnob(utf8("Задержка"))
+    , lowCutKnob(utf8("Срез НЧ"))
+    , highCutKnob(utf8("Срез ВЧ"))
 {
     jassert(juce::isPositiveAndBelow(slotIndex, GuitarImpulseLoaderAudioProcessor::NUM_SLOTS));
     setupControls();
-    applyCustomLookAndFeel();
     auto& state = audioProcessor.getParameters();
     const auto id = [this](juce::StringRef key)
     {
@@ -16,77 +39,52 @@ SlotComponent::SlotComponent(GuitarImpulseLoaderAudioProcessor& processor,
     };
     bypassAttachment.emplace(state, id("bypass"), bypassButton);
     phaseAttachment.emplace(state, id("phase"), phaseButton);
-    volumeAttachment.emplace(state, id("volume"), volumeSlider);
-    lowCutAttachment.emplace(state, id("lowcut"), lowCutSlider);
-    highCutAttachment.emplace(state, id("highcut"), highCutSlider);
-    delayAttachment.emplace(state, id("delay"), delaySlider);
+    volumeAttachment.emplace(state, id("volume"), volumeKnob.getSlider());
+    lowCutAttachment.emplace(state, id("lowcut"), lowCutKnob.getSlider());
+    highCutAttachment.emplace(state, id("highcut"), highCutKnob.getSlider());
+    delayAttachment.emplace(state, id("delay"), delayKnob.getSlider());
+    for (auto* knob : { &volumeKnob, &delayKnob, &lowCutKnob, &highCutKnob })
+        knob->refresh();
     updateControls();
     setAutomaticPhase(audioProcessor.getAutoPhaseEnabled());
 }
+
 SlotComponent::~SlotComponent()
 {
     fileChooser.reset();
-    if (customLookAndFeel)
-        for (auto* c : getChildren())
-            c->setLookAndFeel(nullptr);
 }
+
 void SlotComponent::setupControls()
 {
-    loadButton.setButtonText("LOAD IR " + juce::String(slotIndex + 1));
     loadButton.onClick = [this] { loadImpulse(); };
-    addAndMakeVisible(loadButton);
-    clearButton.setButtonText("CLEAR");
+    clearButton.setButtonText(utf8("Убрать"));
+    clearButton.setTooltip(utf8("Убрать IR из слота"));
     clearButton.onClick = [this] { clearImpulse(); };
     clearButton.setEnabled(false);
-    addAndMakeVisible(clearButton);
-    bypassButton.setButtonText("Bypass");
-    addAndMakeVisible(bypassButton);
-    soloButton.setButtonText("Solo");
     soloButton.setClickingTogglesState(false);
+    soloButton.setTooltip(utf8("Слушать только этот слот"));
     soloButton.onClick = [this] { audioProcessor.soloSlot(slotIndex); };
-    addAndMakeVisible(soloButton);
-    phaseButton.setButtonText("Phase");
-    phaseButton.setTooltip("Invert the slot phase");
-    addAndMakeVisible(phaseButton);
+    bypassButton.setTooltip(utf8("Выключить слот"));
+    bypassButton.onStateChange = [this] { updateBypassLook(); };
+    phaseButton.setButtonText(utf8("Фаза"));
+    phaseButton.setTooltip(utf8("Инвертировать фазу слота"));
+    prevIRButton.setButtonText(utf8("‹"));
+    nextIRButton.setButtonText(utf8("›"));
+    prevIRButton.setTooltip(utf8("Предыдущий файл в папке"));
+    nextIRButton.setTooltip(utf8("Следующий файл в папке"));
     prevIRButton.onClick = [this] { stepIR(-1); };
     nextIRButton.onClick = [this] { stepIR(+1); };
-    addAndMakeVisible(prevIRButton);
-    addAndMakeVisible(nextIRButton);
+    recentButton.setButtonText(utf8("Недавние"));
     recentButton.onClick = [this] { showRecentMenu(); };
-    addAndMakeVisible(recentButton);
-    volumeSlider.setSliderStyle(juce::Slider::RotaryVerticalDrag);
-    volumeSlider.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 60, 20);
-    volumeLabel.setText("VOLUME (dB)", juce::dontSendNotification);
-    volumeLabel.setJustificationType(juce::Justification::centred);
-    addAndMakeVisible(volumeSlider);
-    addAndMakeVisible(volumeLabel);
-    delaySlider.setSliderStyle(juce::Slider::RotaryVerticalDrag);
-    delaySlider.setTextValueSuffix(" ms");
-    delaySlider.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 60, 20);
-    delayLabel.setText("Offset", juce::dontSendNotification);
-    delayLabel.setJustificationType(juce::Justification::centred);
-    addAndMakeVisible(delaySlider);
-    addAndMakeVisible(delayLabel);
-    lowCutSlider.setSliderStyle(juce::Slider::RotaryVerticalDrag);
-    lowCutSlider.setTextValueSuffix(" Hz");
-    lowCutSlider.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 60, 20);
-    lowCutLabel.setText("LOW CUT", juce::dontSendNotification);
-    lowCutLabel.setJustificationType(juce::Justification::centred);
-    addAndMakeVisible(lowCutSlider);
-    addAndMakeVisible(lowCutLabel);
-    highCutSlider.setSliderStyle(juce::Slider::RotaryVerticalDrag);
-    highCutSlider.setTextValueSuffix(" Hz");
-    highCutSlider.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 60, 20);
-    highCutLabel.setText("HIGH CUT", juce::dontSendNotification);
-    highCutLabel.setJustificationType(juce::Justification::centred);
-    addAndMakeVisible(highCutSlider);
-    addAndMakeVisible(highCutLabel);
-    fileLabel.setText("No file loaded", juce::dontSendNotification);
-    fileLabel.setJustificationType(juce::Justification::centred);
-    addAndMakeVisible(fileLabel);
-    irDropdownLabel.setText("Folder:", juce::dontSendNotification);
-    irDropdownLabel.setJustificationType(juce::Justification::centredLeft);
-    addAndMakeVisible(irDropdownLabel);
+
+    volumeKnob.format = [](double v) { return number(v, 1) + utf8(" дБ"); };
+    delayKnob.format = [](double v) { return number(v, 2) + utf8(" мс"); };
+    lowCutKnob.format = frequency;
+    highCutKnob.format = frequency;
+    for (auto* knob : { &volumeKnob, &delayKnob, &lowCutKnob, &highCutKnob })
+        knob->parse = parseNumber;
+
+    irDropdown.setTextWhenNoChoicesAvailable(utf8("Папка не выбрана"));
     irDropdown.onChange = [this]
     {
         const int index = irDropdown.getSelectedId() - 1;
@@ -96,72 +94,89 @@ void SlotComponent::setupControls()
             updateFileLabel();
         }
     };
-    addAndMakeVisible(irDropdown);
+
+    for (auto* child : std::initializer_list<juce::Component*>{ &loadButton, &prevIRButton, &nextIRButton, &recentButton,
+             &clearButton, &irDropdown, &bypassButton, &soloButton, &phaseButton, &volumeKnob, &delayKnob,
+             &lowCutKnob, &highCutKnob })
+        addAndMakeVisible(child);
 }
-void SlotComponent::applyCustomLookAndFeel()
-{
-    if (customLookAndFeel)
-        for (auto* c : getChildren())
-            c->setLookAndFeel(customLookAndFeel);
-}
+
 void SlotComponent::resized()
 {
     auto bounds = getLocalBounds().reduced(LayoutConstants::SLOT_PADDING);
-    loadButton.setBounds(bounds.removeFromTop(LayoutConstants::SLOT_BUTTON_HEIGHT).reduced(2));
-    auto row1 = bounds.removeFromTop(LayoutConstants::SLOT_CHECKBOX_HEIGHT);
-    const int third = row1.getWidth() / 3;
-    bypassButton.setBounds(row1.removeFromLeft(third).reduced(2));
-    soloButton.setBounds(row1.removeFromLeft(third).reduced(2));
-    phaseButton.setBounds(row1.reduced(2));
-    auto firstSliderRow = bounds.removeFromTop(LayoutConstants::SLOT_ROW_HEIGHT);
-    auto volumeArea = firstSliderRow.removeFromLeft(firstSliderRow.getWidth() / 2);
-    volumeSlider.setBounds(volumeArea.removeFromTop(LayoutConstants::SLOT_ROTARY_HEIGHT).reduced(3));
-    volumeLabel.setBounds(volumeArea.removeFromTop(LayoutConstants::SLOT_LABEL_HEIGHT).reduced(1));
-    delaySlider.setBounds(firstSliderRow.removeFromTop(LayoutConstants::SLOT_ROTARY_HEIGHT).reduced(3));
-    delayLabel.setBounds(firstSliderRow.removeFromTop(LayoutConstants::SLOT_LABEL_HEIGHT).reduced(1));
-    auto secondSliderRow = bounds.removeFromTop(LayoutConstants::SLOT_ROW_HEIGHT);
-    auto lowCutArea = secondSliderRow.removeFromLeft(secondSliderRow.getWidth() / 2);
-    lowCutSlider.setBounds(lowCutArea.removeFromTop(LayoutConstants::SLOT_ROTARY_HEIGHT).reduced(3));
-    lowCutLabel.setBounds(lowCutArea.removeFromTop(LayoutConstants::SLOT_LABEL_HEIGHT).reduced(1));
-    highCutSlider.setBounds(secondSliderRow.removeFromTop(LayoutConstants::SLOT_ROTARY_HEIGHT).reduced(3));
-    highCutLabel.setBounds(secondSliderRow.removeFromTop(LayoutConstants::SLOT_LABEL_HEIGHT).reduced(1));
-    fileLabel.setBounds(bounds.removeFromTop(LayoutConstants::SLOT_FILE_LABEL_HEIGHT).reduced(2));
-    auto navRow = bounds.removeFromTop(LayoutConstants::SLOT_CLEAR_BUTTON_HEIGHT);
-    const int navBtn = navRow.getWidth() / 5;
-    prevIRButton.setBounds(navRow.removeFromLeft(navBtn).reduced(2));
-    nextIRButton.setBounds(navRow.removeFromLeft(navBtn).reduced(2));
-    recentButton.setBounds(navRow.reduced(2));
-    auto dropdownRow = bounds.removeFromTop(LayoutConstants::SLOT_CLEAR_BUTTON_HEIGHT);
-    irDropdownLabel.setBounds(dropdownRow.removeFromLeft(55).reduced(2));
-    irDropdown.setBounds(dropdownRow.reduced(2));
-    clearButton.setBounds(bounds.removeFromTop(LayoutConstants::SLOT_CLEAR_BUTTON_HEIGHT).reduced(2));
+    captionArea = bounds.removeFromTop(20);
+    bounds.removeFromTop(8);
+    loadButton.setBounds(bounds.removeFromTop(52));
+    bounds.removeFromTop(8);
+    auto navRow = bounds.removeFromTop(brand::controlHeight);
+    prevIRButton.setBounds(navRow.removeFromLeft(32));
+    navRow.removeFromLeft(4);
+    nextIRButton.setBounds(navRow.removeFromLeft(32));
+    navRow.removeFromLeft(4);
+    clearButton.setBounds(navRow.removeFromRight(64));
+    navRow.removeFromRight(4);
+    recentButton.setBounds(navRow);
+    bounds.removeFromTop(8);
+    irDropdown.setBounds(bounds.removeFromTop(brand::controlHeight));
+    bounds.removeFromTop(12);
+    dividerY = bounds.getY();
+    bounds.removeFromTop(14);
+
+    auto ledRow = bounds.removeFromTop(brand::controlHeight);
+    const int ledWidth = (ledRow.getWidth() - 8) / 3;
+    bypassButton.setBounds(ledRow.removeFromLeft(ledWidth));
+    ledRow.removeFromLeft(4);
+    soloButton.setBounds(ledRow.removeFromLeft(ledWidth));
+    ledRow.removeFromLeft(4);
+    phaseButton.setBounds(ledRow);
+    bounds.removeFromTop(36);
+
+    const auto placeRow = [&bounds](ui::Knob& left, ui::Knob& right)
+    {
+        auto row = bounds.removeFromTop(left.preferredHeight());
+        left.setBounds(row.removeFromLeft(row.getWidth() / 2).withSizeKeepingCentre(80, left.preferredHeight()));
+        right.setBounds(row.withSizeKeepingCentre(80, right.preferredHeight()));
+    };
+    placeRow(volumeKnob, delayKnob);
+    bounds.removeFromTop(34);
+    placeRow(lowCutKnob, highCutKnob);
 }
+
 void SlotComponent::paint(juce::Graphics& g)
 {
-    if (audioProcessor.getSoloedSlot() == slotIndex)
-    {
-        g.setColour(LayoutConstants::ACCENT_COLOR.withAlpha(0.15f));
-        g.fillRoundedRectangle(getLocalBounds().toFloat(), 5.0f);
-    }
-    g.setColour(audioProcessor.getSoloedSlot() == slotIndex
-        ? LayoutConstants::ACCENT_COLOR
-        : LayoutConstants::SLOT_BORDER_COLOR);
-    g.drawRoundedRectangle(getLocalBounds().toFloat(), 5.0f, 2.0f);
+    const bool soloed = audioProcessor.getSoloedSlot() == slotIndex;
+    const auto panel = getLocalBounds().toFloat();
+    g.setColour(brand::surface);
+    g.fillRoundedRectangle(panel, brand::radiusM);
+    g.setColour(soloed ? brand::accent : brand::line);
+    g.drawRoundedRectangle(panel.reduced(0.5f), brand::radiusM, 1.0f);
+    g.setColour(brand::line);
+    g.fillRect(LayoutConstants::SLOT_PADDING, dividerY, getWidth() - 2 * LayoutConstants::SLOT_PADDING, 1);
+    ui::drawSectionCaption(g, utf8("СЛОТ ") + juce::String(slotIndex + 1), captionArea);
 }
+
+void SlotComponent::updateBypassLook()
+{
+    const float alpha = bypassButton.getToggleState() && audioProcessor.getSoloedSlot() != slotIndex ? 0.45f : 1.0f;
+    for (auto* knob : { &volumeKnob, &delayKnob, &lowCutKnob, &highCutKnob })
+        knob->setAlpha(alpha);
+}
+
 void SlotComponent::updateFileLabel()
 {
     const auto file = audioProcessor.getSlot(slotIndex).impulseFile;
     const bool hasFile = file != juce::File();
-    fileLabel.setText(hasFile ? file.getFileName() : "File is not selected", juce::dontSendNotification);
-    fileLabel.setTooltip(hasFile ? file.getFullPathName() : "Click 'Load IR' to select impulse file");
+    loadButton.setButtonText(hasFile ? file.getFileNameWithoutExtension() : utf8("Выбрать IR…"));
+    loadButton.setTooltip(hasFile ? file.getFullPathName() : utf8("Загрузить импульс в этот слот"));
     clearButton.setEnabled(hasFile);
+    irDropdown.setTextWhenNothingSelected(folderFiles.isEmpty() ? utf8("Папка не выбрана") : utf8("Файл из папки…"));
     irDropdown.setSelectedId(folderFiles.indexOf(file) + 1, juce::dontSendNotification);
 }
 
 void SlotComponent::loadImpulse()
 {
     fileChooser = std::make_unique<juce::FileChooser>(
-        "Select Impulse File", audioProcessor.getLastBrowsedDirectory(), "*.wav;*.aif;*.aiff;*.flac;*.mp3");
+        utf8("Выберите файл импульса"), audioProcessor.getLastBrowsedDirectory(), "*.wav;*.aif;*.aiff;*.flac;*.mp3");
     const SafePointer<SlotComponent> component(this);
     fileChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
         [component](const juce::FileChooser& chooser)
@@ -199,6 +214,7 @@ void SlotComponent::updateControls()
     prevIRButton.setEnabled(folderFiles.size() > 1);
     nextIRButton.setEnabled(folderFiles.size() > 1);
     soloButton.setToggleState(audioProcessor.getSoloedSlot() == slotIndex, juce::dontSendNotification);
+    updateBypassLook();
     updateFileLabel();
     repaint();
 }
@@ -209,8 +225,8 @@ void SlotComponent::setAutomaticPhase(bool enabled)
         return;
 
     phaseButton.setEnabled(!enabled);
-    phaseButton.setButtonText(enabled ? "Auto" : "Phase");
-    phaseButton.setTooltip(enabled ? "Phase is controlled by Auto Phase" : "Invert the slot phase");
+    phaseButton.setButtonText(enabled ? utf8("Авто") : utf8("Фаза"));
+    phaseButton.setTooltip(enabled ? utf8("Фазой управляет автофаза") : utf8("Инвертировать фазу слота"));
 }
 
 void SlotComponent::stepIR(int delta)
@@ -228,16 +244,13 @@ void SlotComponent::stepIR(int delta)
 void SlotComponent::showRecentMenu()
 {
     auto recents = audioProcessor.getRecentIRs(slotIndex);
-    if (recents.isEmpty())
-    {
-        juce::AlertWindow::showMessageBoxAsync(
-            juce::AlertWindow::InfoIcon, "Recent IRs", "No recent files for this slot yet.");
-        return;
-    }
     juce::PopupMenu menu;
-    menu.addSectionHeader("Recent IRs - Slot " + juce::String(slotIndex + 1));
+    menu.addSectionHeader(utf8("Недавние, слот ") + juce::String(slotIndex + 1));
+    if (recents.isEmpty())
+        menu.addItem(utf8("Пока пусто"), false, false, nullptr);
     for (int i = 0; i < recents.size(); ++i)
         menu.addItem(i + 1, recents[i].getFileName());
+    menu.setLookAndFeel(&getLookAndFeel());
 
     const SafePointer<SlotComponent> component(this);
     menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(recentButton),
@@ -249,7 +262,7 @@ void SlotComponent::showRecentMenu()
             if (component->audioProcessor.loadImpulse(component->slotIndex, file))
                 component->updateFileLabel();
             else
-                juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::WarningIcon, "Recent IRs",
-                    "Could not load:\n" + file.getFullPathName());
+                juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::WarningIcon, utf8("Недавние"),
+                    utf8("Не удалось загрузить:\n") + file.getFullPathName(), {}, component.getComponent());
         });
 }

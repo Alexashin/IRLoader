@@ -7,7 +7,7 @@ class MissingFilesDialog final : public juce::DialogWindow
 {
 public:
     MissingFilesDialog()
-        : DialogWindow("Missing Impulse Response Files", juce::Colour(0xff323e44), true) {}
+        : DialogWindow(ui::utf8("Не найдены файлы импульсов"), ui::brand::bg, true) {}
 
     void closeButtonPressed() override
     {
@@ -30,8 +30,9 @@ GuitarImpulseLoaderAudioProcessorEditor::GuitarImpulseLoaderAudioProcessorEditor
     : AudioProcessorEditor(&p)
     , audioProcessor(p)
 {
-    setSize(LayoutConstants::WINDOW_WIDTH, LayoutConstants::WINDOW_HEIGHT);
+    setLookAndFeel(&customLookAndFeel);
     initializeComponents();
+    setSize(LayoutConstants::WINDOW_WIDTH, LayoutConstants::WINDOW_HEIGHT);
     setOpaque(true);
     startTimerHz(10);
 }
@@ -39,66 +40,55 @@ GuitarImpulseLoaderAudioProcessorEditor::~GuitarImpulseLoaderAudioProcessorEdito
 {
     stopTimer();
     missingFilesDialog.reset();
+    setLookAndFeel(nullptr);
 }
 void GuitarImpulseLoaderAudioProcessorEditor::initializeComponents()
 {
-    mainControls = std::make_unique<MainControlsComponent>(audioProcessor, &customLookAndFeel);
+    mainControls = std::make_unique<MainControlsComponent>(audioProcessor);
     addAndMakeVisible(mainControls.get());
     for (int i = 0; i < GuitarImpulseLoaderAudioProcessor::NUM_SLOTS; ++i)
     {
         slotComponents[static_cast<size_t>(i)] =
-            std::make_unique<SlotComponent>(audioProcessor, i, &customLookAndFeel);
+            std::make_unique<SlotComponent>(audioProcessor, i);
         addAndMakeVisible(slotComponents[static_cast<size_t>(i)].get());
     }
     organizationLabel = std::make_unique<juce::Label>(
         "Organization", juce::CharPointer_UTF8("\xC2\xA9 2026 Studio600ru"));
-    organizationLabel->setColour(juce::Label::textColourId, LayoutConstants::TEXT_COLOR);
-    organizationLabel->setFont(juce::Font(juce::FontOptions(LayoutConstants::SMALL_FONT_SIZE)));
-    organizationLabel->setJustificationType(juce::Justification::right);
+    organizationLabel->setColour(juce::Label::textColourId, ui::brand::textMuted);
+    organizationLabel->setFont(ui::fonts::text(12.0f));
+    organizationLabel->setJustificationType(juce::Justification::centredLeft);
     organizationLabel->setBorderSize(juce::BorderSize<int>(0));
     addAndMakeVisible(organizationLabel.get());
     emailLabel = std::make_unique<juce::Label>("Email", "600rub@mail.ru");
-    emailLabel->setColour(juce::Label::textColourId, LayoutConstants::TEXT_COLOR);
-    emailLabel->setFont(juce::Font(juce::FontOptions(LayoutConstants::SMALL_FONT_SIZE)));
-    emailLabel->setJustificationType(juce::Justification::right);
+    emailLabel->setColour(juce::Label::textColourId, ui::brand::textMuted);
+    emailLabel->setFont(ui::fonts::mono(12.0f));
+    emailLabel->setJustificationType(juce::Justification::centredRight);
     emailLabel->setBorderSize(juce::BorderSize<int>(0));
     addAndMakeVisible(emailLabel.get());
-    resized();
 }
 void GuitarImpulseLoaderAudioProcessorEditor::paint(juce::Graphics& g)
 {
-    g.fillAll(LayoutConstants::BACKGROUND_COLOR);
-    g.setColour(LayoutConstants::TEXT_COLOR);
-    g.setFont(juce::Font(juce::FontOptions(LayoutConstants::TITLE_FONT_SIZE, juce::Font::bold)));
-    g.drawText("IMPULSE LOADER",
-        getLocalBounds().removeFromTop(LayoutConstants::HEADER_HEIGHT),
-        juce::Justification::centred);
+    g.fillAll(ui::brand::bg);
 }
 void GuitarImpulseLoaderAudioProcessorEditor::resized()
 {
-    auto bounds = getLocalBounds().reduced(LayoutConstants::MARGIN);
-    bounds.removeFromTop(LayoutConstants::HEADER_HEIGHT);
+    auto bounds = getLocalBounds();
     if (mainControls)
-        mainControls->setBounds(bounds.removeFromTop(LayoutConstants::MAIN_CONTROLS_HEIGHT));
-    constexpr int FOOTER_HEIGHT = 30;
-    constexpr int LABEL_WIDTH = 200;
-    constexpr int LABEL_HEIGHT = 20;
-    auto footerArea = bounds.removeFromBottom(FOOTER_HEIGHT);
+        mainControls->setBounds(bounds.removeFromTop(LayoutConstants::HEADER_HEIGHT + LayoutConstants::GLOBAL_HEIGHT));
+    auto footer = bounds.removeFromBottom(LayoutConstants::FOOTER_HEIGHT).reduced(LayoutConstants::MARGIN, 0);
     if (organizationLabel && emailLabel)
     {
-        emailLabel->setBounds(footerArea.getRight() - LABEL_WIDTH,
-            footerArea.getBottom() - LABEL_HEIGHT,
-            LABEL_WIDTH, LABEL_HEIGHT);
-        organizationLabel->setBounds(footerArea.getRight() - LABEL_WIDTH,
-            footerArea.getBottom() - 2 * LABEL_HEIGHT,
-            LABEL_WIDTH, LABEL_HEIGHT);
+        organizationLabel->setBounds(footer.removeFromLeft(240));
+        emailLabel->setBounds(footer.removeFromRight(240));
     }
-    const int slotWidth = bounds.getWidth() / GuitarImpulseLoaderAudioProcessor::NUM_SLOTS;
-    for (int i = 0; i < GuitarImpulseLoaderAudioProcessor::NUM_SLOTS; ++i)
+    bounds = bounds.reduced(LayoutConstants::MARGIN, 0);
+    constexpr int count = GuitarImpulseLoaderAudioProcessor::NUM_SLOTS;
+    const int slotWidth = (bounds.getWidth() - (count - 1) * LayoutConstants::GAP) / count;
+    for (auto& slot : slotComponents)
     {
-        if (slotComponents[static_cast<size_t>(i)])
-            slotComponents[static_cast<size_t>(i)]->setBounds(
-                bounds.removeFromLeft(slotWidth).reduced(LayoutConstants::SLOT_PADDING));
+        if (slot)
+            slot->setBounds(bounds.removeFromLeft(slotWidth));
+        bounds.removeFromLeft(LayoutConstants::GAP);
     }
 }
 void GuitarImpulseLoaderAudioProcessorEditor::timerCallback()
@@ -169,6 +159,7 @@ void GuitarImpulseLoaderAudioProcessorEditor::updateMissingFilesDialog()
         return true;
     };
 
+    dialog->setLookAndFeel(&customLookAndFeel);
     dialog->setUsingNativeTitleBar(false);
     dialog->setResizable(false, false);
     dialog->setContentOwned(content.release(), true);

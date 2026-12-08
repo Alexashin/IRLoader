@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(IRLoader VERSION 2.0.1 LANGUAGES C CXX)
+project(IRLoader VERSION 2.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -32,6 +32,18 @@ if(NOT EXISTS "${IRLOADER_JUCE_DIR}/CMakeLists.txt")
 endif()
 add_subdirectory("${IRLOADER_JUCE_DIR}" juce EXCLUDE_FROM_ALL)
 
+# Русские строки в исходниках лежат в UTF-8.
+add_compile_options($<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
+
+# Шрифты (OFL) и знак Samplit для интерфейса.
+juce_add_binary_data(IRLoaderAssets SOURCES
+    assets/fonts/PlexSans-Regular.ttf
+    assets/fonts/PlexSans-Medium.ttf
+    assets/fonts/JetBrainsMono-Regular.ttf
+    assets/fonts/JetBrainsMono-Medium.ttf
+    assets/mark.svg)
+set_target_properties(IRLoaderAssets PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
 # Версия 2 это отдельный плагин: другие имя, имя файла и код плагина (Mhn2), поэтому DAW показывает его
 # рядом со старым (Manu/Mhnk, "IRLoader") и не подменяет его. Старые сессии остаются на старом плагине;
 # состояние и пресеты старого формата новая версия читает (миграция), если загрузить их вручную.
@@ -50,7 +62,6 @@ juce_add_plugin(IRLoader
 set(IRLOADER_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/Source/PluginProcessor.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Source/PluginEditor.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/Source/components/CustomLookAndFeel.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Source/components/MainControlsComponent.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Source/components/MissingFilesWindow.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Source/components/SlotComponent.cpp")
@@ -66,6 +77,7 @@ target_compile_definitions(IRLoader PUBLIC
 
 target_link_libraries(IRLoader
     PRIVATE
+        IRLoaderAssets
         juce::juce_audio_basics
         juce::juce_audio_devices
         juce::juce_audio_formats

@@ -2,14 +2,14 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "../PluginProcessor.h"
+#include "../ui/Controls.h"
+#include "../ui/Knob.h"
 #include "LayoutConstants.h"
-#include "CustomLookAndFeel.h"
+
 class SlotComponent : public juce::Component
 {
 public:
-    SlotComponent(GuitarImpulseLoaderAudioProcessor& processor,
-        int slotIndex,
-        CustomLookAndFeel* lookAndFeel = nullptr);
+    SlotComponent(GuitarImpulseLoaderAudioProcessor& processor, int slotIndex);
     ~SlotComponent() override;
     void resized() override;
     void paint(juce::Graphics&) override;
@@ -17,37 +17,29 @@ public:
     void setAutomaticPhase(bool enabled);
 private:
     GuitarImpulseLoaderAudioProcessor& audioProcessor;
-    const int          slotIndex;
-    CustomLookAndFeel* customLookAndFeel;
-    juce::TextButton   loadButton;
-    juce::ToggleButton bypassButton;
-    juce::ToggleButton soloButton;
-    juce::ToggleButton phaseButton;
-    juce::TextButton   clearButton;
-    juce::TextButton prevIRButton{ "<" };
-    juce::TextButton nextIRButton{ ">" };
-    juce::TextButton recentButton{ "Recent" };
-    juce::Slider volumeSlider;
-    juce::Slider lowCutSlider;
-    juce::Slider highCutSlider;
-    juce::Slider delaySlider;
-    juce::Label fileLabel;
-    juce::Label volumeLabel;
-    juce::Label lowCutLabel;
-    juce::Label highCutLabel;
-    juce::Label delayLabel;
+    const int slotIndex;
+    juce::TextButton loadButton;
+    ui::LedButton bypassButton{ "Bypass" };
+    ui::LedButton soloButton{ "Solo" };
+    ui::LedButton phaseButton{ juce::String() };
+    juce::TextButton clearButton;
+    juce::TextButton prevIRButton;
+    juce::TextButton nextIRButton;
+    juce::TextButton recentButton;
+    ui::Knob volumeKnob, delayKnob, lowCutKnob, highCutKnob;
     juce::ComboBox irDropdown;
-    juce::Label    irDropdownLabel;
     juce::Array<juce::File> folderFiles;
     std::unique_ptr<juce::FileChooser> fileChooser;
     std::optional<juce::AudioProcessorValueTreeState::ButtonAttachment> bypassAttachment, phaseAttachment;
     std::optional<juce::AudioProcessorValueTreeState::SliderAttachment> volumeAttachment,
         lowCutAttachment, highCutAttachment, delayAttachment;
+    juce::Rectangle<int> captionArea;
+    int dividerY = 0;
     void setupControls();
     void updateFileLabel();
+    void updateBypassLook();
     void loadImpulse();
     void clearImpulse();
-    void applyCustomLookAndFeel();
     void stepIR(int delta);
     void showRecentMenu();
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(SlotComponent)

@@ -1,11 +1,21 @@
 #include "MissingFilesWindow.h"
+#include "../ui/Brand.h"
+#include "../ui/Fonts.h"
+
+namespace
+{
+using ui::utf8;
+namespace brand = ui::brand;
+namespace fonts = ui::fonts;
+}
+
 MissingFilesWindow::MissingFilesWindow(const GuitarImpulseLoaderAudioProcessor::MissingFiles& paths)
 {
     setSize(600, 500);
     setOpaque(true);
     for (size_t i = 0; i < paths.size(); ++i)
         if (paths[i] != juce::File())
-            missingFiles.add({ paths[i], static_cast<int>(i), "Slot " + juce::String(i + 1) });
+            missingFiles.add({ paths[i], static_cast<int>(i), utf8("слот ") + juce::String(i + 1) });
     setupComponents();
     updateCurrentFileDisplay();
     updateFileListDisplay();
@@ -17,71 +27,56 @@ MissingFilesWindow::~MissingFilesWindow()
 }
 void MissingFilesWindow::setupComponents()
 {
-    titleLabel.setText("Missing Impulse Response Files", juce::dontSendNotification);
-    titleLabel.setFont(juce::Font(juce::FontOptions(LayoutConstants::TITLE_FONT_SIZE, juce::Font::bold)));
-    titleLabel.setColour(juce::Label::textColourId, LayoutConstants::TEXT_COLOR);
-    titleLabel.setJustificationType(juce::Justification::centred);
+    titleLabel.setText(utf8("Не найдены файлы импульсов"), juce::dontSendNotification);
+    titleLabel.setFont(fonts::strong(18.0f));
     addAndMakeVisible(titleLabel);
-    descriptionLabel.setText("Some impulse response files could not be found. You can locate them or skip all.", juce::dontSendNotification);
-    descriptionLabel.setFont(juce::Font(juce::FontOptions(LayoutConstants::LABEL_FONT_SIZE)));
-    descriptionLabel.setColour(juce::Label::textColourId, LayoutConstants::TEXT_COLOR);
-    descriptionLabel.setJustificationType(juce::Justification::centred);
+    descriptionLabel.setText(utf8("Укажите новое место файлов или пропустите их."), juce::dontSendNotification);
+    descriptionLabel.setFont(fonts::text(13.0f));
+    descriptionLabel.setColour(juce::Label::textColourId, brand::textMuted);
     addAndMakeVisible(descriptionLabel);
-    currentFileLabel.setText("Current File:", juce::dontSendNotification);
-    currentFileLabel.setFont(juce::Font(juce::FontOptions(LayoutConstants::HEADER_FONT_SIZE, juce::Font::bold)));
-    currentFileLabel.setColour(juce::Label::textColourId, LayoutConstants::TEXT_COLOR);
+    currentFileLabel.setText(utf8("Сейчас ищем"), juce::dontSendNotification);
+    currentFileLabel.setFont(fonts::strong(13.0f));
     addAndMakeVisible(currentFileLabel);
     filePathEditor.setReadOnly(true);
     filePathEditor.setMultiLine(false);
-    filePathEditor.setFont(juce::Font(juce::FontOptions(LayoutConstants::LABEL_FONT_SIZE)));
-    filePathEditor.setColour(juce::TextEditor::backgroundColourId, juce::Colour(0xff2a2a2a));
-    filePathEditor.setColour(juce::TextEditor::textColourId, LayoutConstants::TEXT_COLOR);
-    filePathEditor.setColour(juce::TextEditor::highlightColourId, LayoutConstants::ACCENT_COLOR);
+    filePathEditor.setFont(fonts::text(13.0f));
     addAndMakeVisible(filePathEditor);
     fileListEditor.setReadOnly(true);
     fileListEditor.setMultiLine(true);
-    fileListEditor.setFont(juce::Font(juce::FontOptions(LayoutConstants::SMALL_FONT_SIZE)));
-    fileListEditor.setColour(juce::TextEditor::backgroundColourId, juce::Colour(0xff2a2a2a));
-    fileListEditor.setColour(juce::TextEditor::textColourId, LayoutConstants::TEXT_COLOR);
+    fileListEditor.setFont(fonts::text(12.0f));
     addAndMakeVisible(fileListEditor);
-    locateNextButton.setButtonText("Locate Next");
+    locateNextButton.setButtonText(utf8("Найти файл…"));
+    locateNextButton.setColour(juce::TextButton::buttonColourId, brand::accent);
+    locateNextButton.setColour(juce::TextButton::textColourOffId, brand::onAccent);
     locateNextButton.addListener(this);
     addAndMakeVisible(locateNextButton);
-    skipAllButton.setButtonText("Skip All");
+    skipAllButton.setButtonText(utf8("Пропустить все"));
     skipAllButton.addListener(this);
     addAndMakeVisible(skipAllButton);
-    progressLabel.setText("", juce::dontSendNotification);
-    progressLabel.setFont(juce::Font(juce::FontOptions(LayoutConstants::SMALL_FONT_SIZE)));
-    progressLabel.setColour(juce::Label::textColourId, LayoutConstants::TEXT_COLOR);
-    progressLabel.setJustificationType(juce::Justification::centred);
+    progressLabel.setFont(fonts::text(12.0f));
+    progressLabel.setColour(juce::Label::textColourId, brand::textMuted);
     addAndMakeVisible(progressLabel);
 }
 void MissingFilesWindow::paint(juce::Graphics& g)
 {
-    g.fillAll(LayoutConstants::BACKGROUND_COLOR);
-    g.setColour(LayoutConstants::SLOT_BORDER_COLOR);
-    g.drawRoundedRectangle(getLocalBounds().toFloat().reduced(1.0f), 8.0f, 2.0f);
-    auto contentArea = getLocalBounds().reduced(20);
-    g.setColour(juce::Colour(0xff2a2a2a));
-    g.fillRoundedRectangle(contentArea.toFloat(), 6.0f);
+    g.fillAll(brand::bg);
 }
 void MissingFilesWindow::resized()
 {
     auto bounds = getLocalBounds().reduced(20);
-    titleLabel.setBounds(bounds.removeFromTop(40));
-    bounds.removeFromTop(10);
-    descriptionLabel.setBounds(bounds.removeFromTop(30));
-    bounds.removeFromTop(20);
-    auto currentFileArea = bounds.removeFromTop(80);
-    currentFileLabel.setBounds(currentFileArea.removeFromTop(25));
-    filePathEditor.setBounds(currentFileArea.removeFromTop(30).reduced(2));
-    progressLabel.setBounds(currentFileArea.removeFromTop(20));
-    auto buttonRow = bounds.removeFromTop(40);
-    locateNextButton.setBounds(buttonRow.removeFromLeft(150).reduced(2));
-    auto listArea = bounds.removeFromTop(200);
-    fileListEditor.setBounds(listArea.reduced(2));
-    auto bottomArea = bounds.removeFromTop(40);
-    skipAllButton.setBounds(bottomArea.removeFromRight(150).reduced(2));
+    titleLabel.setBounds(bounds.removeFromTop(28));
+    descriptionLabel.setBounds(bounds.removeFromTop(24));
+    bounds.removeFromTop(16);
+    currentFileLabel.setBounds(bounds.removeFromTop(22));
+    filePathEditor.setBounds(bounds.removeFromTop(32));
+    progressLabel.setBounds(bounds.removeFromTop(22));
+    bounds.removeFromTop(8);
+    auto buttonRow = bounds.removeFromBottom(32);
+    locateNextButton.setBounds(buttonRow.removeFromRight(150));
+    buttonRow.removeFromRight(8);
+    skipAllButton.setBounds(buttonRow.removeFromRight(150));
+    bounds.removeFromBottom(12);
+    fileListEditor.setBounds(bounds);
 }
 void MissingFilesWindow::buttonClicked(juce::Button* button)
 {
@@ -104,7 +99,7 @@ void MissingFilesWindow::updateCurrentFileDisplay()
     }
     else
     {
-        filePathEditor.setText("All files processed");
+        filePathEditor.setText(utf8("Все файлы обработаны"));
         locateNextButton.setEnabled(false);
     }
 }
@@ -113,7 +108,7 @@ void MissingFilesWindow::updateProgress()
     int resolvedCount = 0;
     for (const auto& fileInfo : missingFiles)
         if (fileInfo.isResolved) ++resolvedCount;
-    progressLabel.setText("Progress: " + juce::String(resolvedCount) + " / " + juce::String(missingFiles.size()) + " files processed", juce::dontSendNotification);
+    progressLabel.setText(utf8("Найдено ") + juce::String(resolvedCount) + utf8(" из ") + juce::String(missingFiles.size()), juce::dontSendNotification);
 }
 void MissingFilesWindow::showFileChooserForCurrentFile()
 {
@@ -121,7 +116,7 @@ void MissingFilesWindow::showFileChooserForCurrentFile()
         return;
     auto& fileInfo = missingFiles.getReference(currentFileIndex);
     fileChooser = std::make_unique<juce::FileChooser>(
-        "Locate file for " + fileInfo.slotName + ": " + fileInfo.originalFile.getFileName(),
+        utf8("Файл для: ") + fileInfo.slotName + ", " + fileInfo.originalFile.getFileName(),
         fileInfo.originalFile.getParentDirectory(),
         "*.wav;*.aif;*.aiff;*.mp3;*.flac",
         true);
@@ -146,7 +141,8 @@ void MissingFilesWindow::showFileChooserForCurrentFile()
             else
             {
                 juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
-                    "Locate impulse response", "Could not load:\n" + result.getFullPathName());
+                    utf8("Поиск файла"), utf8("Не удалось загрузить:\n") + result.getFullPathName(),
+                    {}, window.getComponent());
             }
         });
 }
@@ -166,14 +162,14 @@ void MissingFilesWindow::updateFileListDisplay()
     for (int i = 0; i < missingFiles.size(); ++i)
     {
         const auto& fileInfo = missingFiles[i];
-        auto status = fileInfo.isResolved ? "[RESOLVED]" : "[MISSING]";
+        const auto status = fileInfo.isResolved ? utf8("найден") : utf8("не найден");
         auto slotInfo = " (" + fileInfo.slotName + ")";
-        listText += juce::String(status) + " " + fileInfo.originalFile.getFileName() + slotInfo + "\n";
-        listText += "    Path: " + fileInfo.originalFile.getFullPathName() + "\n\n";
+        listText += fileInfo.originalFile.getFileName() + slotInfo + ": " + status + "\n";
+        listText += "    " + fileInfo.originalFile.getFullPathName() + "\n\n";
     }
     fileListEditor.setText(listText);
 }
 juce::String MissingFilesWindow::formatFilePath(const juce::File& file)
 {
-    return file.getFileName() + "\n" + file.getFullPathName();
+    return file.getFullPathName();
 }

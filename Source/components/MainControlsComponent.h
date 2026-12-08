@@ -2,38 +2,36 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "../PluginProcessor.h"
+#include "../ui/Controls.h"
+#include "../ui/Knob.h"
 #include "LayoutConstants.h"
-#include "CustomLookAndFeel.h"
+
+// Шапка (знак, название, пресеты, экспорт) и общая полоса (папка IR, автофаза, общий уровень).
 class MainControlsComponent : public juce::Component
 {
 public:
-    MainControlsComponent(GuitarImpulseLoaderAudioProcessor& processor,
-        CustomLookAndFeel* lookAndFeel = nullptr);
-    ~MainControlsComponent() override;
+    explicit MainControlsComponent(GuitarImpulseLoaderAudioProcessor& processor);
     void resized() override;
+    void paint(juce::Graphics&) override;
     void refreshFolder();
 private:
     GuitarImpulseLoaderAudioProcessor& audioProcessor;
-    CustomLookAndFeel* customLookAndFeel;
-    juce::Slider gainSlider;
-    juce::Label  gainLabel;
-    juce::Label  gainValueLabel;
-    juce::ToggleButton autoPhaseButton;
-    juce::ToggleButton phaseDirectionButton;
+    std::unique_ptr<juce::Drawable> mark;
+    ui::Knob gainKnob;
+    ui::LedButton autoPhaseButton;
+    ui::SegmentedControl phaseDirection;
     juce::TextEditor irFolderEditor;
-    juce::TextButton irFolderBrowseButton{ "..." };
-    juce::TextButton exportButton{ "EXPORT IR" };
+    juce::TextButton irFolderBrowseButton;
+    juce::TextButton exportButton;
+    juce::TextButton savePresetButton;
+    juce::TextButton loadPresetButton;
     std::unique_ptr<juce::FileChooser> irFolderChooser;
-    juce::TextButton savePresetButton{ "Save Preset" };
-    juce::TextButton loadPresetButton{ "Load Preset" };
     std::unique_ptr<juce::FileChooser> presetChooser;
     juce::File displayedFolder;
     std::optional<juce::AudioProcessorValueTreeState::SliderAttachment> gainAttachment;
-    std::optional<juce::AudioProcessorValueTreeState::ButtonAttachment> autoPhaseAttachment, phaseDirectionAttachment;
-    void updateGainValueDisplay();
-    void refreshPhaseDirection();
+    std::optional<juce::AudioProcessorValueTreeState::ButtonAttachment> autoPhaseAttachment;
+    std::optional<juce::ParameterAttachment> phaseDirectionAttachment;
     void applyFolderText();
     void setupControls();
-    void applyCustomLookAndFeel();
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(MainControlsComponent)
 };

@@ -69,7 +69,7 @@ public:
     bool savePreset(const juce::File&) const;
     bool loadPreset(const juce::File&);
     static juce::File getDefaultPresetsFolder();
-    void exportSummedImpulse();
+    void exportSummedImpulse(juce::Component* dialogParent = nullptr);
     bool exportSummedImpulse(const juce::File&) const;
 
 private:

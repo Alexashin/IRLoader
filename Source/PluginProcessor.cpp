@@ -928,26 +928,28 @@ bool GuitarImpulseLoaderAudioProcessor::exportSummedImpulse(const juce::File& fi
     return writeImpulse(file, buildProcessedSummedImpulse(rate), rate);
 }
 
-void GuitarImpulseLoaderAudioProcessor::exportSummedImpulse()
+void GuitarImpulseLoaderAudioProcessor::exportSummedImpulse(juce::Component* dialogParent)
 {
+    const auto text = [](const char* utf8) { return juce::String::fromUTF8(utf8); };
+    const juce::Component::SafePointer<juce::Component> parent(dialogParent);
     const auto preparedRate = exportRate.load();
     const double rate = preparedRate > 0.0 ? preparedRate : 44100.0;
     auto snapshot = buildProcessedSummedImpulse(rate);
     if (snapshot.getNumSamples() == 0)
     {
         juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
-            "Export", "No impulse response to export.\nLoad at least one IR file first.");
+            text("Экспорт IR"), text("Экспортировать нечего.\nЗагрузите хотя бы один импульс."), {}, dialogParent);
         return;
     }
 
     exportFileChooser = std::make_unique<juce::FileChooser>(
-        "Export summed impulse response as WAV",
+        text("Сохранить суммарный импульс в WAV"),
         juce::File::getSpecialLocation(juce::File::userDesktopDirectory).getChildFile("summed_ir.wav"),
         "*.wav", true);
     exportFileChooser->launchAsync(juce::FileBrowserComponent::saveMode
                                   | juce::FileBrowserComponent::canSelectFiles
                                   | juce::FileBrowserComponent::warnAboutOverwriting,
-        [snapshot = std::move(snapshot), rate](const juce::FileChooser& chooser)
+        [snapshot = std::move(snapshot), rate, parent, text](const juce::FileChooser& chooser)
         {
             const auto target = chooser.getResult();
             if (target == juce::File())
@@ -955,10 +957,10 @@ void GuitarImpulseLoaderAudioProcessor::exportSummedImpulse()
             const auto file = target.hasFileExtension("wav") ? target : target.withFileExtension("wav");
             if (writeImpulse(file, snapshot, rate))
                 juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon,
-                    "Export complete", "Saved to:\n" + file.getFullPathName());
+                    text("Экспорт IR"), text("Сохранено:\n") + file.getFullPathName(), {}, parent.getComponent());
             else
                 juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
-                    "Export failed", "Could not write:\n" + file.getFullPathName());
+                    text("Экспорт IR"), text("Не удалось записать:\n") + file.getFullPathName(), {}, parent.getComponent());
         });
 }
 

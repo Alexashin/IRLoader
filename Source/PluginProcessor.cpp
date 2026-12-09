@@ -12,6 +12,7 @@ constexpr float maximumHighCut = 20000.0f;
 constexpr float cutoffBoundary = 1000.0f;
 constexpr int controlBlockSize = 32;
 constexpr int maxRecent = 10;
+constexpr auto impulseLengthProperty = "irLengthMs";
 float delayInSamples(float milliseconds, double rate)
 {
     return static_cast<float>(rate * milliseconds / 1000.0);
@@ -219,14 +220,16 @@ GuitarImpulseLoaderAudioProcessor::SlotEngine::~SlotEngine() = default;
 
 // Вызывается только из control-потока (под controlLock). Convolution::loadImpulseResponse
 // потокобезопасна: движок подменяется на аудиопотоке без аллокаций.
-void GuitarImpulseLoaderAudioProcessor::SlotEngine::publish(const Impulse& impulse)
+void GuitarImpulseLoaderAudioProcessor::SlotEngine::publish(const Impulse& impulse, int lengthMs)
 {
     const bool loaded = impulse.samples.getNumSamples() > 0;
     if (loaded)
     {
         positive.store(impulse.positive, std::memory_order_relaxed);
-        juce::AudioBuffer<float> copy;
-        copy.makeCopyOf(impulse.samples);
+        const int count = usedSamples(impulse, lengthMs);
+        juce::AudioBuffer<float> copy(impulse.samples.getNumChannels(), count);
+        for (int ch = 0; ch < copy.getNumChannels(); ++ch)
+            copy.copyFrom(ch, 0, impulse.samples, ch, 0, count);
         convolution.loadImpulseResponse(std::move(copy), impulse.sampleRate,
                                         juce::dsp::Convolution::Stereo::yes,
                                         juce::dsp::Convolution::Trim::no,
@@ -406,14 +409,16 @@ const juce::String GuitarImpulseLoaderAudioProcessor::getName() const { return J
 
 double GuitarImpulseLoaderAudioProcessor::getTailLengthSeconds() const
 {
-    return MAX_IMPULSE_SECONDS + MAX_DELAY_MILLISECONDS / 1000.0;
+    return (getImpulseLengthMs() + MAX_DELAY_MILLISECONDS) / 1000.0;
 }
 
 void GuitarImpulseLoaderAudioProcessor::getStateInformation(juce::MemoryBlock& dest)
 {
     const juce::ScopedLock lock(controlLock);
     auto snapshot = parameters.copyState();
-    snapshot.appendChild(paths.createCopy(), nullptr);
+    auto savedPaths = paths.createCopy();
+    savedPaths.setProperty(impulseLengthProperty, getImpulseLengthMs(), nullptr);
+    snapshot.appendChild(savedPaths, nullptr);
     juce::MemoryOutputStream stream(dest, false);
     snapshot.writeToStream(stream);
 }
@@ -480,6 +485,8 @@ juce::ValueTree GuitarImpulseLoaderAudioProcessor::migrateLegacyState(const juce
     newPaths.setProperty("globalIRFolder",
         isPreset ? paths.getProperty("globalIRFolder")
                  : old.getProperty("globalIRFolder", paths.getProperty("globalIRFolder")), nullptr);
+    newPaths.setProperty(impulseLengthProperty,
+        old.getProperty(impulseLengthProperty, DEFAULT_IMPULSE_MS), nullptr);
     for (int i = 0; i < NUM_SLOTS; ++i)
     {
         const auto slot = readSlot(old.getChildWithName(slotName(i)));
@@ -512,6 +519,7 @@ void GuitarImpulseLoaderAudioProcessor::restoreState(juce::ValueTree incoming)
 
     updateFolder(absoluteFile(newPaths.getProperty("globalIRFolder").toString()));
     parameters.replaceState(incoming);
+    impulseLengthMs.store(supportedImpulseLength(newPaths.getProperty(impulseLengthProperty, DEFAULT_IMPULSE_MS)));
     for (size_t i = 0; i < files.size(); ++i)
         installImpulse(static_cast<int>(i), files[i], std::move(decoded[i]));
     soloedSlot.store(-1);
@@ -531,9 +539,10 @@ GuitarImpulseLoaderAudioProcessor::readImpulse(const juce::File& file)
         || reader->lengthInSamples <= 0 || reader->numChannels == 0)
         return {};
 
+    // Читаем с запасом на самую большую длину, чтобы её смена не требовала файла.
     const auto length = juce::jmin<double>(MAX_IMPULSE_SAMPLES,
                                          static_cast<double>(reader->lengthInSamples),
-                                         reader->sampleRate * MAX_IMPULSE_SECONDS);
+                                         reader->sampleRate * IMPULSE_LENGTHS_MS.back() / 1000.0);
     const int count = juce::jmax(1, static_cast<int>(length));
     Impulse impulse { juce::AudioBuffer<float>(2, count), reader->sampleRate, true };
     if (!reader->read(&impulse.samples, 0, count, 0, true, true))
@@ -554,7 +563,35 @@ void GuitarImpulseLoaderAudioProcessor::installImpulse(int i, const juce::File& 
     const auto index = static_cast<size_t>(i);
     paths.setProperty(slotName(i), file.getFullPathName(), nullptr);
     impulses[index] = std::move(impulse);
-    slotEngines[index].publish(impulses[index]);
+    slotEngines[index].publish(impulses[index], getImpulseLengthMs());
+}
+
+int GuitarImpulseLoaderAudioProcessor::supportedImpulseLength(int milliseconds)
+{
+    for (const int supported : IMPULSE_LENGTHS_MS)
+        if (milliseconds == supported)
+            return supported;
+    return DEFAULT_IMPULSE_MS;
+}
+
+int GuitarImpulseLoaderAudioProcessor::usedSamples(const Impulse& impulse, int lengthMs)
+{
+    const int limit = static_cast<int>(impulse.sampleRate * lengthMs / 1000.0);
+    return juce::jmin(impulse.samples.getNumSamples(), juce::jmax(1, limit));
+}
+
+void GuitarImpulseLoaderAudioProcessor::setImpulseLengthMs(int milliseconds)
+{
+    const juce::ScopedLock lock(controlLock);
+    const int length = supportedImpulseLength(milliseconds);
+    if (length == getImpulseLengthMs())
+        return;
+
+    impulseLengthMs.store(length);
+    for (size_t i = 0; i < impulses.size(); ++i)
+        if (impulses[i].samples.getNumSamples() > 0)
+            slotEngines[i].publish(impulses[i], length);
+    ++stateVersion;
 }
 
 bool GuitarImpulseLoaderAudioProcessor::loadImpulse(int i, const juce::File& file)
@@ -795,6 +832,7 @@ bool GuitarImpulseLoaderAudioProcessor::savePreset(const juce::File& file) const
     preset.setProperty("gain", getGlobalGain(), nullptr);
     preset.setProperty("autoPhaseEnabled", getAutoPhaseEnabled(), nullptr);
     preset.setProperty("autoPhasePositive", getAutoPhasePositive(), nullptr);
+    preset.setProperty(impulseLengthProperty, getImpulseLengthMs(), nullptr);
     for (int i = 0; i < NUM_SLOTS; ++i)
         preset.appendChild(writeSlot(i, getSlot(i)), nullptr);
     return preset.createXml()->writeTo(file);
@@ -833,7 +871,8 @@ juce::AudioBuffer<float> GuitarImpulseLoaderAudioProcessor::buildProcessedSummed
             continue;
 
         const double ratio = impulse.sampleRate / rate;
-        const int length = juce::jmax(1, juce::roundToInt(impulse.samples.getNumSamples() / ratio));
+        const int available = usedSamples(impulse, getImpulseLengthMs());
+        const int length = juce::jmax(1, juce::roundToInt(available / ratio));
         const float delay = delayInSamples(slotParameters[index].delay->load(), rate);
         const bool lowCut = slot.lowCutFreq > minimumLowCut;
         const bool highCut = slot.highCutFreq < maximumHighCut;
@@ -854,7 +893,7 @@ juce::AudioBuffer<float> GuitarImpulseLoaderAudioProcessor::buildProcessedSummed
                 const int latency = juce::roundToInt(interpolator.getBaseLatency() / ratio);
                 std::vector<float> resampled(static_cast<size_t>(length + latency));
                 interpolator.process(ratio, impulse.samples.getReadPointer(ch), resampled.data(),
-                                     length + latency, impulse.samples.getNumSamples(), 0);
+                                     length + latency, available, 0);
                 output.copyFrom(ch, 0, resampled.data() + latency, length);
                 output.applyGain(ch, 0, length, static_cast<float>(ratio));
             }

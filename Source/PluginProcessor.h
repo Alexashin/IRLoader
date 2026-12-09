@@ -9,7 +9,9 @@ class GuitarImpulseLoaderAudioProcessor : public juce::AudioProcessor
 {
 public:
     static constexpr int NUM_SLOTS = 4;
-    static constexpr double MAX_IMPULSE_SECONDS = 0.1;
+    // Сколько от начала импульса идёт в свёртку: значение выбирает пользователь.
+    static constexpr std::array<int, 3> IMPULSE_LENGTHS_MS { 100, 200, 400 };
+    static constexpr int DEFAULT_IMPULSE_MS = IMPULSE_LENGTHS_MS.front();
     static constexpr int MAX_IMPULSE_SAMPLES = 262144;
     static constexpr float MAX_DELAY_MILLISECONDS = 5.0f;
 
@@ -37,6 +39,8 @@ public:
     static juce::String slotParameterID(int slot, juce::StringRef name);
     bool loadImpulse(int slotIndex, const juce::File&);
     void clearImpulse(int slotIndex);
+    int getImpulseLengthMs() const noexcept { return impulseLengthMs.load(); }
+    void setImpulseLengthMs(int milliseconds);
     SlotParams getSlot(int i) const;
     void setSlotBypassed(int i, bool);
     void setSlotVolume(int i, float gainLinear);
@@ -94,7 +98,7 @@ private:
     {
         explicit SlotEngine(juce::dsp::ConvolutionMessageQueue& queue) : convolution(queue) {}
         ~SlotEngine();
-        void publish(const Impulse&);
+        void publish(const Impulse&, int lengthMs);
         void reset();
 
         juce::dsp::Convolution convolution;
@@ -132,6 +136,8 @@ private:
     float signedGain(int i, bool positive, float global, bool automatic, bool targetPositive) const;
 
     static Impulse readImpulse(const juce::File&);
+    static int supportedImpulseLength(int milliseconds);
+    static int usedSamples(const Impulse&, int lengthMs);
     void installImpulse(int i, const juce::File&, Impulse);
     void addRecentIR(int i, const juce::File&);
     void updateFolder(const juce::File&);
@@ -147,6 +153,7 @@ private:
     const std::atomic<float>* autoPhasePositive = parameters.getRawParameterValue("autoPhasePositive");
     std::atomic<int> soloedSlot { -1 };
     std::atomic<unsigned> stateVersion { 0 };
+    std::atomic<int> impulseLengthMs { DEFAULT_IMPULSE_MS };
 
     juce::dsp::ConvolutionMessageQueue convolutionQueue;
     std::array<SlotEngine, NUM_SLOTS> slotEngines;

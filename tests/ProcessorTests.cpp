@@ -73,6 +73,16 @@ namespace
         return bytes;
     }
 
+    juce::int64 exportedLength(const GuitarImpulseLoaderAudioProcessor& p, const juce::File& dir)
+    {
+        const auto file = dir.getChildFile("length.wav");
+        if (!p.exportSummedImpulse(file))
+            return -1;
+        juce::WavAudioFormat format;
+        std::unique_ptr<juce::AudioFormatReader> reader(format.createReaderFor(file.createInputStream().release(), true));
+        return reader != nullptr ? reader->lengthInSamples : -1;
+    }
+
     int peakPosition(const juce::AudioBuffer<float>& buffer)
     {
         int position = 0;
@@ -290,6 +300,45 @@ struct ProcessorTests : public juce::UnitTest
                 expect(std::abs(peakPosition(samples) - expectedPeak) <= 1);
                 expect(samples.getMagnitude(0, 1100, 100) > 0.05f);
             }
+        }
+
+        beginTest(juce::String::fromUTF8("длина IR: обрезка, звук, состояние проекта и пресет"));
+        {
+            // Дирак на 300 мс: за пределами 100 и 200 мс, внутри 400.
+            const auto input = makeDiracWav(dir, "long.wav", 48000.0, 24000, 14400, 0.5f);
+            GuitarImpulseLoaderAudioProcessor p;
+            prepare(p, 48000.0, 16384);
+            expectEquals(p.getImpulseLengthMs(), 100);
+            expect(p.loadImpulse(0, input));
+            expectEquals(exportedLength(p, dir), static_cast<juce::int64>(4800));
+            p.setImpulseLengthMs(200);
+            expectEquals(exportedLength(p, dir), static_cast<juce::int64>(9600));
+            p.setImpulseLengthMs(400);
+            expectEquals(exportedLength(p, dir), static_cast<juce::int64>(19200));
+            expectWithinAbsoluteError(p.getTailLengthSeconds(), 0.405, 1.0e-9);
+            expectEquals(measurePeakPosition(p, 16384), 14400);
+            p.setImpulseLengthMs(250);
+            expectEquals(p.getImpulseLengthMs(), 100);
+            p.setImpulseLengthMs(400);
+
+            juce::MemoryBlock blob;
+            p.getStateInformation(blob);
+            GuitarImpulseLoaderAudioProcessor restored;
+            restored.setStateInformation(blob.getData(), static_cast<int>(blob.getSize()));
+            expectEquals(restored.getImpulseLengthMs(), 400);
+
+            const auto preset = dir.getChildFile("long.xml");
+            expect(p.savePreset(preset));
+            GuitarImpulseLoaderAudioProcessor fromPreset;
+            expect(fromPreset.loadPreset(preset));
+            expectEquals(fromPreset.getImpulseLengthMs(), 400);
+
+            // Пресет, сохранённый до появления настройки, возвращает 100 мс.
+            auto xml = juce::XmlDocument::parse(preset);
+            xml->removeAttribute("irLengthMs");
+            expect(xml->writeTo(preset));
+            expect(fromPreset.loadPreset(preset));
+            expectEquals(fromPreset.getImpulseLengthMs(), 100);
         }
 
         beginTest(juce::String::fromUTF8("моно, несовместимая раскладка и блок больше подготовленного (п.3)"));

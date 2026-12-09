@@ -20,6 +20,7 @@ private:
     ui::Knob gainKnob;
     ui::LedButton autoPhaseButton;
     ui::SegmentedControl phaseDirection;
+    ui::SegmentedControl lengthSelector;
     juce::TextEditor irFolderEditor;
     juce::TextButton irFolderBrowseButton;
     juce::TextButton exportButton;

@@ -7,8 +7,8 @@ param([string]$Iscc = (Join-Path $env:USERPROFILE 'InnoSetup\ISCC.exe'))
 $ErrorActionPreference = 'Stop'
 $root = Resolve-Path (Join-Path $PSScriptRoot '..')
 $version = ([regex]::Match((Get-Content (Join-Path $root 'CMakeLists.txt') -Raw), 'project\(IRLoader VERSION ([0-9.]+)')).Groups[1].Value
-# Заодно поднимает окружение Visual Studio для cmake ниже
-& (Join-Path $PSScriptRoot 'build.ps1') -Config Release
+# Начисто: после смены версии досборка оставляет в exe старый номер. Заодно поднимает окружение Visual Studio для cmake ниже
+& (Join-Path $PSScriptRoot 'build.ps1') -Config Release -Clean
 $build = Join-Path $root 'build\Release'
 $art = Join-Path $build 'IRLoader_artefacts\Release'
 $vst3 = Join-Path $art 'VST3\GuitarImpulseLoader 2.vst3'

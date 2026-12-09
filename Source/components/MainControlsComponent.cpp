@@ -14,6 +14,7 @@ MainControlsComponent::MainControlsComponent(GuitarImpulseLoaderAudioProcessor& 
     , gainKnob(utf8("Общий уровень"))
     , autoPhaseButton(utf8("Автофаза"))
     , phaseDirection({ utf8("Прямая"), utf8("Инверсия") })
+    , lengthSelector({ utf8("100 мс"), utf8("200 мс"), utf8("400 мс") })
 {
     setupControls();
     auto& state = audioProcessor.getParameters();
@@ -41,6 +42,13 @@ void MainControlsComponent::setupControls()
     addAndMakeVisible(autoPhaseButton);
     phaseDirection.setTooltip(utf8("Общая полярность при автофазе"));
     addAndMakeVisible(phaseDirection);
+    lengthSelector.setTooltip(utf8("Какая часть импульса используется. Чем длиннее, тем выше нагрузка на процессор"));
+    lengthSelector.onChange = [this](int index)
+    {
+        audioProcessor.setImpulseLengthMs(
+            GuitarImpulseLoaderAudioProcessor::IMPULSE_LENGTHS_MS[static_cast<size_t>(index)]);
+    };
+    addAndMakeVisible(lengthSelector);
 
     irFolderEditor.setTextToShowWhenEmpty(utf8("Вставьте путь или нажмите «Обзор»"), brand::textFaint);
     irFolderEditor.setFont(fonts::text(13.0f));
@@ -147,6 +155,8 @@ void MainControlsComponent::paint(juce::Graphics& g)
     g.setColour(brand::text);
     g.setFont(fonts::strong(19.0f));
     g.drawText("IR Loader", header.removeFromLeft(160), juce::Justification::centredLeft, false);
+    ui::drawSectionCaption(g, utf8("ДЛИНА IR"),
+        { lengthSelector.getX() - 80, lengthSelector.getY(), 72, lengthSelector.getHeight() });
 
     const int top = LayoutConstants::HEADER_HEIGHT + 10;
     ui::drawSectionCaption(g, utf8("ПАПКА IR"), { LayoutConstants::MARGIN, top, 560, 20 });
@@ -162,6 +172,8 @@ void MainControlsComponent::resized()
     header.removeFromRight(LayoutConstants::GAP);
     loadPresetButton.setBounds(header.removeFromRight(148));
 
+    lengthSelector.setBounds(loadPresetButton.getX() - 24 - 204, loadPresetButton.getY(), 204, 32);
+
     const int row = LayoutConstants::HEADER_HEIGHT + 40;
     irFolderEditor.setBounds(LayoutConstants::MARGIN, row, 472, 32);
     irFolderBrowseButton.setBounds(irFolderEditor.getRight() + LayoutConstants::GAP, row, 80, 32);
@@ -173,6 +185,9 @@ void MainControlsComponent::resized()
 
 void MainControlsComponent::refreshFolder()
 {
+    const auto& lengths = GuitarImpulseLoaderAudioProcessor::IMPULSE_LENGTHS_MS;
+    const auto current = std::find(lengths.begin(), lengths.end(), audioProcessor.getImpulseLengthMs());
+    lengthSelector.setSelected(static_cast<int>(std::distance(lengths.begin(), current)));
     const auto folder = audioProcessor.getGlobalIRFolder();
     if (folder != displayedFolder)
     {

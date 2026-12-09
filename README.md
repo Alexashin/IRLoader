@@ -1,37 +1,60 @@
-# IRLoader 2: Guitar Impulse Loader
+# IRLoader 2
 
-Плагин (VST3 и Standalone) для загрузки импульсных откликов гитарных кабинетов. Четыре независимых слота, свёртка в реальном времени, сумма на выходе. Сделан на JUCE (C++).
+Бесплатный загрузчик импульсов гитарных кабинетов: плагин VST3 и отдельная программа для Windows. Четыре слота, у каждого своя обработка, на выходе их сумма. Сделан на JUCE (C++17).
 
-**Готовые сборки и инструкция:** страница Releases. Установка и использование: `docs/INSTRUCTION.md`. Что изменилось и зачем: `docs/CHANGELOG.md`.
+![Окно IRLoader 2 с тремя загруженными импульсами](docs/images/interface.png)
 
-Версия 2 это отдельный плагин («IRLoader 2», свой идентификатор): ставится рядом со старым «IRLoader», не заменяя его.
+## Скачать
 
-Установщик собирается одной командой: `.\tools\make_setup.ps1` (сам делает Release-сборку; нужен Inno Setup 6.6 или новее), результат в `build/dist`.
+Установщик `IRLoader-2-Setup-<версия>.exe` лежит на странице [Releases](https://github.com/Alexashin/IRLoader/releases/latest). Там же zip-архивы для установки вручную и инструкция.
+
+Нужна Windows 10 или 11 (64 бита). Права администратора не требуются. Установщик не подписан, поэтому SmartScreen может предупредить о неизвестном издателе.
+
+Как установить и пользоваться: [инструкция](docs/INSTRUCTION.md).
 
 ## Возможности
-- 4 слота IR (WAV, AIFF, FLAC, MP3), загрузка кнопкой, из глобальной папки (выпадающий список, кнопки `<` / `>`) или из списка последних файлов (10 на слот).
-- На слот: громкость от −24 до +12 дБ, фильтры Low Cut (20–1000 Гц) и High Cut (1–20 кГц), задержка до 5 мс, инверсия фазы, Bypass, Solo, Clear.
-- Общий gain по умолчанию −13 дБ. Если активных слотов нет, вход проходит с исходным уровнем. Auto Phase выравнивает полярность IR по пику в режиме NORMAL или INVERTED.
-- Export IR: рендер суммы всех активных слотов (с фильтрами, задержкой, фазой и gain) в 32-битный WAV.
-- Пресеты (XML): Save / Load Preset, папка по умолчанию `Документы/studio600/IRLoader 2/Presets`.
-- Состояние сессии хранится в проекте DAW; при пропаже файла IR показывается окно поиска (Locate / Skip All).
+
+- 4 слота IR (WAV, AIFF, FLAC, MP3): выбор файла, перебор файлов из папки, 10 последних на слот.
+- В каждом слоте громкость (от −24 до +12 дБ), срезы низких и высоких частот, задержка до 5 мс, инверсия фазы, Bypass и Solo.
+- Автофаза выравнивает полярность импульсов.
+- Экспорт суммы слотов в один WAV, 32 бита.
+- Пресеты в XML, сохранение настроек в проекте DAW, автоматизация всех регуляторов.
+- Если файл импульса переместили, плагин предложит указать новое место.
+
+IRLoader 2 ставится рядом со старым «IRLoader» и не заменяет его.
+
+## Сборка из исходников
+
+Нужны Windows, Visual Studio с нагрузкой «C++ desktop», CMake, Ninja и JUCE 9. JUCE в репозиторий не входит: по умолчанию CMake ищет его в `../AudioPlugins_Workspace/libs/JUCE`, другой путь задаётся параметром `-DIRLOADER_JUCE_DIR=<путь>`.
+
+```powershell
+.\tools\build.ps1                    # Debug
+.\tools\build.ps1 -Config Release
+ctest --test-dir build\Debug --output-on-failure
+.\tools\make_setup.ps1               # установщик и архивы в build\dist
+```
+
+Для установщика нужен ещё [Inno Setup](https://jrsoftware.org/isinfo.php) 6.6 или новее (`-Iscc <путь к ISCC.exe>`, если он стоит не в `%USERPROFILE%\InnoSetup`).
 
 ## Структура
+
 ```
-CMakeLists.txt                 сборка VST3, Standalone и тестов
-Source/
-  PluginProcessor.*            DSP, слоты, состояние, пресеты, экспорт
-  PluginEditor.*               главное окно 1000x650
-  SlotParams.h                 данные слота
-  components/                  SlotComponent, MainControlsComponent,
-                               MissingFilesWindow, CustomLookAndFeel, ...
-docs/ARCHITECTURE.md           устройство подробнее
-docs/INSTRUCTION.md            инструкция пользователя
-docs/CHANGELOG.md              что изменилось, простыми словами
-docs/CODE_REVIEW.md            технический разбор находок
+Source/            плагин: обработка звука, состояние, интерфейс
+tests/             автотесты и снимки окна без экрана
+tools/installer/   окно установщика (JUCE)
+tools/setup/       движок установки (Inno Setup)
+tools/daw, ref/    проверка в REAPER и эталоны звука
+assets/            шрифты и значки
+docs/              документация
 ```
 
-## Сборка
-На Windows запустите `powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\build.ps1`. Нужны Visual Studio с поддержкой C++, CMake и Ninja. JUCE не входит в репозиторий: по умолчанию CMake ищет его в `../AudioPlugins_Workspace/libs/JUCE`, свой путь задайте параметром `-DIRLOADER_JUCE_DIR=<путь к JUCE>` (нужен JUCE 8 или новее).
+## Документация
 
-Из корня репозитория запустите `ctest --test-dir build/Debug --output-on-failure`, чтобы проверить состояние, пресеты, экспорт и DSP.
+- [Инструкция пользователя](docs/INSTRUCTION.md)
+- [Что изменилось по версиям](docs/CHANGELOG.md)
+- [Архитектура](docs/ARCHITECTURE.md)
+- [Ревью кода версии 2.0.0](docs/CODE_REVIEW.md)
+
+Шрифты IBM Plex Sans и JetBrains Mono распространяются по [SIL Open Font License](assets/fonts/README.md).
+
+© 2026 Studio600ru, 600rub@mail.ru

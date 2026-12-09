@@ -1,6 +1,6 @@
 # Архитектура IRLoader
 
-Актуально на 2026-12-06 (после ревью, см. `CODE_REVIEW.md`). Собрано и проверено тестами на Windows (Debug, Release, ASan).
+Актуально на версию 2.1.1 (2026-12-09). Проверки: автотесты (Debug, Release, ASan), pluginval, рендер в REAPER; подробности в `CODE_REVIEW.md` и `CHANGELOG.md`.
 
 ## Общая схема
 ```
@@ -9,7 +9,7 @@ Host/DAW ──► GuitarImpulseLoaderAudioProcessor ──► PluginEditor
                 │  4 × SlotEngine                     ├ 4 × SlotComponent
                 │  paths (узел состояния, пути IR)    └ MissingFilesWindow (владелец: редактор)
 ```
-Сборка: CMake (`juce_add_plugin`, VST3 + Standalone), версия 2.0.0, плагин «IRLoader 2», коды `Manu`/`Mhn2` (отдельный плагин рядом со старым `Manu`/`Mhnk`), компания studio600. Тесты: цель `IRLoaderTests`, компилирует исходники плагина напрямую.
+Сборка: CMake (`juce_add_plugin`, VST3 + Standalone), версия задаётся в `CMakeLists.txt`, плагин «IRLoader 2», коды `Manu`/`Mhn2` (отдельный плагин рядом со старым `Manu`/`Mhnk`), компания studio600. Тесты: цель `IRLoaderTests`, компилирует исходники плагина напрямую.
 
 ## Процессор (`PluginProcessor.*`)
 - **Параметры (APVTS, ParameterID версии 1):** на слот `slotN_bypass`, `slotN_volume` (дБ, −24..+12), `slotN_phase`, `slotN_lowcut` (20..1000 Гц), `slotN_highcut` (1..20 кГц), `slotN_delay` (0..5 мс); общие `gain` (дБ, по умолчанию −13), `autoPhase`, `autoPhasePositive`. Видны хосту, автоматизируются.
@@ -25,12 +25,18 @@ Host/DAW ──► GuitarImpulseLoaderAudioProcessor ──► PluginEditor
 ## UI
 Окно 1000x650: `MainControlsComponent` (gain, Auto Phase, папка IR, Export IR, пресеты) и четыре `SlotComponent` (Load/Clear/Bypass/Solo/Phase, `<` `>` Recent, ComboBox папки, 4 ручки). Слайдеры и кнопки привязаны через attachments; таймер редактора сверяет пути, папку, Solo и пропавшие файлы. Есть `TooltipWindow`. Footer с копирайтом автора не менять.
 
-## Зависимости
-JUCE 9 (модули audio_basics/devices/formats/plugin_client/processors/utils, core, data_structures, dsp, events, graphics, gui_basics, gui_extra). Внешних библиотек нет.
-
-## Что не сделано
-См. «Не исправлено» в `CODE_REVIEW.md`: затухание при выключении слота, блокировка во время чтения файла, жёсткая проверка схемы состояния. Не проверены pluginval и работа в реальной DAW.
-
 ## Установщик
 
 `IRLoader-2-Setup-<версия>.exe` состоит из двух частей. Окно (`tools/installer/`, JUCE) повторяет мастер Samplit: приветствие, параметры, проверка, установка. Внутри него лежит движок на Inno Setup (`tools/setup/irloader.iss`): окно распаковывает его во временную папку и запускает без своих окон. Движок копирует файлы, создаёт ярлыки, регистрирует программу в «Приложениях» и отвечает за удаление. Собирает всё `tools/make_setup.ps1`: Release, движок, затем окно с движком внутри (`-DIRLOADER_PAYLOAD=...`).
+
+Установка идёт в профиль пользователя без прав администратора: программа в `%LOCALAPPDATA%\Programs\IRLoader 2`, плагин в `%LOCALAPPDATA%\Programs\Common\VST3`. Удаление отказывается, пока программа или плагин загружены. Пресеты не удаляются, настройки только по галочке (в тихом режиме `/PURGE`). Журнал движка: `%TEMP%\IRLoader2-install.log`.
+
+## Сборка
+
+`tools/build.ps1` поднимает окружение Visual Studio и собирает проект через CMake и Ninja. Скрипт включает UTF-8 в консоли: без этого CMake неверно запоминает русскую строку, которой компилятор сообщает о включённых `.h`, и изменения в заголовках перестают пересобираться.
+
+## Зависимости
+JUCE 9.0.4 (модули audio_basics/devices/formats/plugin_client/processors/utils, core, data_structures, dsp, events, graphics, gui_basics, gui_extra). Внешних библиотек нет.
+
+## Что не сделано
+См. «Не исправлено» в `CODE_REVIEW.md`: затухание при выключении слота, блокировка во время чтения файла, жёсткая проверка схемы состояния. Не проверены прослушивание на слух и Cubase.

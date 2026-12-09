@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(IRLoader VERSION 2.1.0 LANGUAGES C CXX)
+project(IRLoader VERSION 2.1.1 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -48,6 +48,8 @@ set_target_properties(IRLoaderAssets PROPERTIES POSITION_INDEPENDENT_CODE ON)
 # рядом со старым (Manu/Mhnk, "IRLoader") и не подменяет его. Старые сессии остаются на старом плагине;
 # состояние и пресеты старого формата новая версия читает (миграция), если загрузить их вручную.
 juce_add_plugin(IRLoader
+    ICON_BIG                "${CMAKE_CURRENT_SOURCE_DIR}/assets/icon-512.png"
+    ICON_SMALL              "${CMAKE_CURRENT_SOURCE_DIR}/assets/icon-48.png"
     COMPANY_NAME            "studio600"
     PLUGIN_MANUFACTURER_CODE Manu
     PLUGIN_CODE             Mhn2
@@ -99,6 +101,11 @@ target_link_libraries(IRLoader
 if(IRLOADER_ASAN AND MSVC)
     target_compile_options(IRLoader PUBLIC /fsanitize=address)
     target_link_options(IRLoader INTERFACE /INCREMENTAL:NO)
+endif()
+
+# Окно установщика: нужен собранный движок (tools/make_setup.ps1)
+if(IRLOADER_PAYLOAD)
+    add_subdirectory(tools/installer)
 endif()
 
 if(IRLOADER_BUILD_TESTS AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/CMakeLists.txt")

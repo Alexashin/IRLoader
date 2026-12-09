@@ -21,6 +21,10 @@ cmd /c "`"$vcvars`" >nul && set" | ForEach-Object {
     if ($_ -match '^([^=]+)=(.*)$') { Set-Item -Path "env:$($Matches[1])" -Value $Matches[2] }
 }
 
+# Ninja узнаёт о включённых .h по строкам cl на русском. Без UTF-8 в консоли CMake запоминает их
+# искажёнными, и правки заголовков перестают пересобираться.
+chcp.com 65001 | Out-Null
+
 $build = Join-Path $root "build\$Config"
 if ($Clean -and (Test-Path $build)) { Remove-Item $build -Recurse -Force }
 

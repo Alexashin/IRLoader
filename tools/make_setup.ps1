@@ -1,5 +1,6 @@
 ﻿# Release-сборка и из неё установщик и zip-архивы в build\dist.
 #   .\tools\make_setup.ps1 [-Iscc <путь к ISCC.exe>]
+# Нужны Inno Setup, Python 3 и Edge (печатает инструкцию в PDF).
 # Порядок: плагин → движок (Inno Setup) → окно установщика с движком внутри.
 # Подпись Authenticode не настроена.
 param([string]$Iscc = (Join-Path $env:USERPROFILE 'InnoSetup\ISCC.exe'))
@@ -24,9 +25,10 @@ New-Item -ItemType Directory -Force (Join-Path $stage 'licenses') | Out-Null
 Copy-Item $vst3 $stage -Recurse
 Copy-Item $exe $stage
 Copy-Item (Join-Path $root 'assets\fonts\OFL-*.txt') (Join-Path $stage 'licenses')
-# BOM, чтобы любой Блокнот прочитал русский текст
-$text = [IO.File]::ReadAllText((Join-Path $root 'docs\INSTRUCTION.md'), [Text.Encoding]::UTF8)
-[IO.File]::WriteAllText((Join-Path $stage 'Инструкция.txt'), $text, (New-Object Text.UTF8Encoding $true))
+$manual = Join-Path $dist "IRLoader-$version-Instruction.pdf"
+python (Join-Path $PSScriptRoot 'make_instruction.py') $manual
+if ($LASTEXITCODE -ne 0) { throw 'инструкция в PDF не собралась' }
+Copy-Item $manual (Join-Path $stage 'Инструкция.pdf')
 
 & $Iscc /Qp "/DAppVersion=$version" "/DSourceDir=$stage" "/DOutDir=$stage" (Join-Path $root 'tools\setup\irloader.iss')
 if ($LASTEXITCODE -ne 0) { throw 'сборка движка установки не прошла' }
@@ -50,7 +52,6 @@ foreach ($pack in @(@('VST3', 'GuitarImpulseLoader 2.vst3'), @('Standalone', 'Gu
     & $tar -a -c -f $zip -C $stage $pack[1] licenses
     if ($LASTEXITCODE -ne 0) { throw "не удалось собрать $zip" }
 }
-Copy-Item (Join-Path $stage 'Инструкция.txt') (Join-Path $dist "IRLoader-$version-Instruction.md") -Force
 Remove-Item $stage -Recurse -Force
 
 Write-Host "Готово: build\dist\IRLoader-2-Setup-$version.exe"

@@ -59,10 +59,14 @@ Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
 Name: "desktop"; Description: "Ярлык IRLoader 2 на рабочем столе"; GroupDescription: "Дополнительно:"
 Name: "startmenu"; Description: "Папка IRLoader 2 в меню «Пуск»"; GroupDescription: "Дополнительно:"
 
+[InstallDelete]
+; в ранней сборке 2.1.1 инструкция была текстовой
+Type: files; Name: "{app}\Инструкция.txt"
+
 [Files]
 Source: "{#SourceDir}\{#BinName}.vst3\*"; DestDir: "{localappdata}\Programs\Common\VST3\{#BinName}.vst3"; Flags: recursesubdirs createallsubdirs ignoreversion
 Source: "{#SourceDir}\{#BinName}.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#SourceDir}\Инструкция.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SourceDir}\Инструкция.pdf"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\licenses\*"; DestDir: "{app}\licenses"; Flags: ignoreversion
 
 [InstallDelete]
@@ -72,7 +76,7 @@ Type: filesandordirs; Name: "{autoprograms}\{#AppName}"
 
 [Icons]
 Name: "{autoprograms}\{#AppName}\{#AppName}"; Filename: "{app}\{#BinName}.exe"; Tasks: startmenu
-Name: "{autoprograms}\{#AppName}\Инструкция"; Filename: "{app}\Инструкция.txt"; Tasks: startmenu
+Name: "{autoprograms}\{#AppName}\Инструкция"; Filename: "{app}\Инструкция.pdf"; Tasks: startmenu
 Name: "{autoprograms}\{#AppName}\Удалить {#AppName}"; Filename: "{uninstallexe}"; Tasks: startmenu
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#BinName}.exe"; Tasks: desktop
 

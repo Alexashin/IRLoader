@@ -34,7 +34,7 @@ ctest --test-dir build\Debug --output-on-failure
 .\tools\make_setup.ps1               # установщик и архивы в build\dist
 ```
 
-Для установщика нужен ещё [Inno Setup](https://jrsoftware.org/isinfo.php) 6.6 или новее (`-Iscc <путь к ISCC.exe>`, если он стоит не в `%USERPROFILE%\InnoSetup`).
+Для установщика нужен ещё Python 3, Edge (из `docs/INSTRUCTION.md` он печатает инструкцию в PDF) и [Inno Setup](https://jrsoftware.org/isinfo.php) 6.6 или новее (`-Iscc <путь к ISCC.exe>`, если он стоит не в `%USERPROFILE%\InnoSetup`).
 
 ## Структура
 
